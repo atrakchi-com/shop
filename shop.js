@@ -1,0 +1,431 @@
+/* موقع المتجر — SalesPro Atrakchi. الدفع عند الاستلام فقط. كل نص قادم من الخادم يُعرض بـ textContent. */
+(function () {
+  "use strict";
+  const C = window.SHOP_CONFIG;
+  const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const SLUG = (new URLSearchParams(location.search).get("s") || "").toLowerCase().trim();
+  const app = document.getElementById("app");
+  const COLS = "id,name,price,category,availability,image_path,icon,featured,unit,qty_step,old_price,descr";
+  const STATUS = { new: "تم استلام الطلب", preparing: "قيد التجهيز", out: "خرج للتوصيل", done: "تم التسليم", cancelled: "ملغي" };
+  const ERR = {
+    RATE_LIMIT: "محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.", SHOP_NOT_FOUND: "المتجر غير موجود أو غير مفعّل.", SHOP_CLOSED: "المتجر مغلق حالياً.",
+    BRANCH_CLOSED: "هذا الفرع مغلق حالياً. اختر فرعاً آخر.", AREA_CLOSED: "التوصيل لهذه المنطقة غير متاح حالياً.", BAD_PHONE: "رقم الهاتف غير صحيح.",
+    BAD_ADDRESS: "اكتب عنواناً واضحاً (5 أحرف على الأقل).", BAD_NAME: "الاسم طويل جداً.", BAD_NOTE: "الملاحظة طويلة جداً.", BAD_ITEMS: "السلة فيها بند غير صالح. حدّث الصفحة.",
+    BAD_QTY: "كمية غير صالحة في أحد البنود.", UNAVAILABLE: "أحد المنتجات لم يعد متوفراً في هذا الفرع. راجع السلة.", MIN_ORDER: "لم تبلغ الحد الأدنى للطلب.",
+    CAPTCHA: "تعذّر التحقق الأمني. أعد المحاولة.", SERVER: "حدث خطأ في الخادم. أعد المحاولة بعد قليل.", NOT_FOUND: "لا يوجد طلب بهذه البيانات."
+  };
+
+  // ---------- أدوات ----------
+  const ls = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (_) { /* */ } }
+  };
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const k in props || {}) {
+      const v = props[k];
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") e.className = v; else if (k === "text") e.textContent = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (k === "value") e.value = v; else if (k === "checked") e.checked = !!v;
+      else e.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) { if (kid === null || kid === undefined || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+    return e;
+  }
+  let shop = null, branches = [], areas = [], cats = [], prods = [], total = 0, loading = false;
+  const key = (n) => "proshop-" + n + "-" + SLUG;
+  let branchId = ls.get(key("branch"), null), areaId = ls.get(key("area"), null);
+  let cart = ls.get(key("cart"), {});
+  const cur = () => (shop && shop.currency) || "ج.م";
+  const num = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const money = (n) => num(n) + " " + cur();
+  const qfmt = (n) => String(Math.round(Number(n) * 1000) / 1000);
+  const imgUrl = (p) => p ? C.SUPABASE_URL + "/storage/v1/object/public/pro-shop-img/" + p.split("/").map(encodeURIComponent).join("/") : null;
+  const saveCart = () => { ls.set(key("cart"), cart); drawCount(); };
+  const cartCount = () => Object.keys(cart).length;
+  const sub = () => Object.values(cart).reduce((a, l) => a + Math.round(l.pr * l.q * 100) / 100, 0);
+  const branch = () => branches.find((b) => b.id === branchId) || null;
+  function route() {
+    const raw = location.hash.replace(/^#/, "") || "/";
+    const [path, qs] = raw.split("?");
+    return { parts: path.split("/").filter(Boolean), q: new URLSearchParams(qs || "") };
+  }
+  const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+  function toast(msg) { const t = h("div", { class: "notice ok", role: "status", style: "position:fixed;bottom:14px;inset-inline:14px;z-index:200;max-width:420px;margin:auto" }, msg); document.body.append(t); setTimeout(() => t.remove(), 2200); }
+
+  // ---------- بطاقة المنتج ----------
+  function visual(p, big) {
+    const u = imgUrl(p.image_path);
+    if (u) return h("img", { src: u, alt: p.name, loading: "lazy", width: big ? 400 : 200, height: big ? 400 : 200 });
+    const glyph = p.icon || (p.category || p.name || "؟").trim().charAt(0);
+    return h("span", { class: "ph", "aria-hidden": "true" }, glyph);
+  }
+  const avail = (p) => !!branchId && !!p.availability && p.availability[branchId] === true;
+  const stepOf = (p) => Number(p.qty_step) > 0 ? Number(p.qty_step) : 1;
+  function addToCart(p, q) {
+    const st = stepOf(p);
+    const cur0 = cart[p.id] ? cart[p.id].q : 0;
+    let nq = Math.round((cur0 + q) / st) * st;
+    nq = Math.round(nq * 1000) / 1000;
+    if (nq <= 0) { delete cart[p.id]; } else if (nq > 9999) { nq = 9999; }
+    if (nq > 0) cart[p.id] = { q: nq, n: p.name, pr: Number(p.price), u: p.unit || "", st, img: p.image_path || "", ic: p.icon || "", cat: p.category || "" };
+    saveCart();
+  }
+  function stepper(p, onChange) {
+    const st = stepOf(p), l = cart[p.id];
+    const hit = (d) => { addToCart(p, d * st); onChange && onChange(); };
+    return h("span", { class: "step" },
+      h("button", { type: "button", "aria-label": "إنقاص", onclick: () => hit(-1) }, "−"),
+      h("span", { "aria-live": "polite" }, qfmt(l.q) + (p.unit ? " " + p.unit : "")),
+      h("button", { type: "button", "aria-label": "زيادة", onclick: () => hit(1) }, "+"));
+  }
+  function actionOf(p, rerender) {
+    const box = h("div", { class: "act" });
+    const draw = () => {
+      box.textContent = "";
+      if (!avail(p)) { box.append(h("button", { class: "btn full", disabled: true }, "غير متوفر")); return; }
+      if (cart[p.id]) box.append(stepper(p, () => { draw(); rerender && rerender(); }));
+      else box.append(h("button", { class: "btn acc full", type: "button", onclick: () => { addToCart(p, stepOf(p)); draw(); toast("أُضيف إلى السلة"); } }, "أضف إلى السلة"));
+    };
+    draw(); return box;
+  }
+  function card(p) {
+    const ok = avail(p), off = p.old_price && Number(p.old_price) > Number(p.price) ? Math.round((1 - p.price / p.old_price) * 100) : 0;
+    return h("article", { class: "card" + (ok ? "" : " out") },
+      !ok ? h("span", { class: "badge o" }, "غير متوفر") : off >= 1 ? h("span", { class: "badge" }, "خصم " + off + "%") : null,
+      h("button", { class: "pimg", type: "button", "aria-label": p.name, onclick: () => detail(p) }, visual(p)),
+      h("div", { class: "pbody" },
+        h("button", { class: "pname", type: "button", onclick: () => detail(p) }, p.name),
+        p.category ? h("div", { class: "pcat" }, p.category) : null,
+        h("div", { class: "price" }, h("b", {}, money(p.price)), p.unit ? h("span", { class: "u" }, "/ " + p.unit) : null, off ? h("s", {}, num(p.old_price)) : null),
+        actionOf(p)));
+  }
+  function modal(title, body, onClose, lock) {
+    const close = () => { ov.remove(); document.removeEventListener("keydown", esc); onClose && onClose(); };
+    const esc = (e) => { if (e.key === "Escape" && !lock) close(); };
+    const ov = h("div", { class: "ov", role: "dialog", "aria-modal": "true", onclick: (e) => { if (e.target === ov && !lock) close(); } },
+      h("div", { class: "modal" }, h("div", { class: "modal-h" }, h("h2", {}, title), lock ? null : h("button", { class: "x", type: "button", "aria-label": "إغلاق", onclick: close }, "×")), h("div", { class: "modal-b" }, body)));
+    document.addEventListener("keydown", esc); document.body.append(ov); return close;
+  }
+  function detail(p) {
+    const off = p.old_price && Number(p.old_price) > Number(p.price);
+    modal(p.name, h("div", { class: "pd" },
+      h("div", { class: "pimg" }, visual(p, true)),
+      h("div", {},
+        p.category ? h("div", { class: "pcat" }, p.category) : null,
+        h("div", { class: "price", style: "margin:8px 0" }, h("b", { style: "font-size:24px" }, money(p.price)), p.unit ? h("span", { class: "u" }, "/ " + p.unit) : null, off ? h("s", {}, num(p.old_price)) : null),
+        p.descr ? h("p", {}, p.descr) : null,
+        h("p", { class: avail(p) ? "" : "err" }, avail(p) ? "متوفر في " + (branch() ? branch().name : "الفرع") : "غير متوفر في الفرع المختار"),
+        actionOf(p))), () => render(true));
+  }
+
+  // ---------- تحميل البيانات ----------
+  async function loadShop() {
+    const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency").eq("slug", SLUG).maybeSingle();
+    if (error || !data) return false;
+    shop = data; document.title = shop.name;
+    const b = await sb.from("pro_shop_branches").select("id,name,address,is_open,sort_order").eq("shop_id", shop.id).order("sort_order").order("name");
+    branches = b.data || [];
+    if (!branches.some((x) => x.id === branchId && x.is_open)) { branchId = null; ls.del(key("branch")); }
+    const open = branches.filter((x) => x.is_open);
+    if (!branchId && open.length === 1) setBranch(open[0].id, true);
+    return true;
+  }
+  function setBranch(id, quiet) {
+    branchId = id; ls.set(key("branch"), id); areaId = null; ls.del(key("area")); areas = []; cats = [];
+    if (!quiet) { drawHeader(); render(); }
+  }
+  async function loadAreas() {
+    if (!branchId) { areas = []; return; }
+    const r = await sb.from("pro_shop_areas").select("id,name,delivery_fee,free_over,is_open,sort_order").eq("branch_id", branchId).order("sort_order").order("name");
+    areas = (r.data || []).filter((a) => a.is_open);
+    if (!areas.some((a) => a.id === areaId)) { areaId = areas.length === 1 ? areas[0].id : null; }
+  }
+  async function loadCats() {
+    const r = await sb.rpc("pro_shop_categories", { p_slug: SLUG, p_branch: branchId });
+    cats = (r.data || []).filter((c) => c.n > 0);
+  }
+  function escLike(s) { return s.replace(/[\\%_]/g, (m) => "\\" + m); }
+  let busy = 0;
+  async function loadProducts(f, reset, my) {
+    const base = reset ? [] : prods;
+    let q = sb.from("pro_shop_products").select(COLS, { count: "exact" }).eq("shop_id", shop.id);
+    if (branchId && f.avail) q = q.eq("availability->>" + branchId, "true");
+    if (f.c === "_") q = q.is("category", null); else if (f.c) q = q.eq("category", f.c);
+    if (f.q) q = q.ilike("name", "%" + escLike(f.q) + "%");
+    if (f.feat) q = q.eq("featured", true);
+    const s = f.s;
+    if (s === "pa") q = q.order("price", { ascending: true }); else if (s === "pd") q = q.order("price", { ascending: false });
+    else if (s === "n") q = q.order("name", { ascending: true }); else q = q.order("featured", { ascending: false }).order("name", { ascending: true });
+    const from = base.length;
+    const r = await q.range(from, from + C.PAGE_SIZE - 1);
+    if (my !== undefined && my !== busy) return false;
+    if (r.error) throw r.error;
+    prods = base.concat(r.data || []); total = r.count == null ? prods.length : r.count;
+    return true;
+  }
+
+  // ---------- الهيكل ----------
+  const view = h("main", { class: "wrap", id: "main" });
+  const countEl = h("span", { class: "n" }, "0");
+  const brEl = h("b", {}, "اختر الفرع");
+  const catsIn = h("div", { class: "cats-in" });
+  const searchIn = h("input", { type: "text", id: "q", placeholder: "ابحث عن منتج…", "aria-label": "بحث", autocomplete: "off", maxlength: "80" });
+  function drawCount() { countEl.textContent = String(cartCount()); }
+  function drawHeader() {
+    brEl.textContent = branch() ? branch().name : "اختر الفرع";
+    catsIn.textContent = "";
+    const r = route(), cur0 = r.q.get("c") || "";
+    const all = h("a", { href: "#/", class: !cur0 && !r.q.get("f") ? "on" : "" }, "الكل");
+    catsIn.append(all);
+    if (shop) catsIn.append(h("a", { href: "#/?f=feat", class: r.q.get("f") ? "on" : "" }, "المميزة"));
+    cats.slice(0, 40).forEach((c) => catsIn.append(h("a", { href: "#/?c=" + encodeURIComponent(c.category || "_"), class: (c.category || "_") === cur0 ? "on" : "" }, c.category || "بدون تصنيف")));
+  }
+  function shell() {
+    app.textContent = "";
+    searchIn.value = route().q.get("q") || "";
+    app.append(
+      h("a", { href: "#main", class: "tbtn", style: "position:absolute;inset-inline-start:-999px" }, "تخطَّ إلى المحتوى"),
+      h("header", { class: "top" }, h("div", { class: "top-in" },
+        h("a", { class: "brand", href: "#/" }, shop ? shop.name : "المتجر", h("small", {}, "اطلب الآن والدفع عند الاستلام")),
+        h("form", { class: "search", role: "search", onsubmit: (e) => { e.preventDefault(); const v = searchIn.value.trim(); go("#/" + (v ? "?q=" + encodeURIComponent(v) : "")); } }, searchIn, h("button", { type: "submit" }, "بحث")),
+        h("div", { class: "tb" },
+          h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "التوصيل من", brEl),
+          h("a", { class: "tbtn hide-s", href: "#/track" }, "تتبّع", h("b", {}, "طلبك")),
+          h("a", { class: "tbtn cartb", href: "#/cart", "aria-label": "السلة" }, "السلة", countEl)))),
+      h("nav", { class: "cats", "aria-label": "التصنيفات" }, catsIn),
+      view,
+      h("footer", { class: "foot" },
+        h("div", { class: "links" }, h("a", { href: "#/privacy" }, "الخصوصية"), h("a", { href: "#/track" }, "تتبّع طلب"), shop && shop.phone ? h("a", { href: "tel:" + shop.phone.replace(/[^\d+]/g, "") }, "اتصل بنا: " + shop.phone) : null),
+        h("a", { href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
+    drawCount(); drawHeader();
+  }
+  function pickBranch(force) {
+    let close;
+    const list = branches.map((b) => h("button", { class: "br-item", type: "button", disabled: !b.is_open, onclick: () => { close && close(); setBranch(b.id); } },
+      h("b", {}, b.name + (b.is_open ? "" : " (مغلق)")), b.address ? h("span", {}, b.address) : null));
+    close = modal("اختر الفرع الأقرب لك", h("div", {}, h("p", { class: "pcat" }, branches.some((b) => b.is_open) ? "المنتجات المتوفرة وأسعار التوصيل تختلف بحسب الفرع." : "كل الفروع مغلقة حالياً. عُد لاحقاً."), list), null, !!force);
+  }
+
+  // ---------- الصفحات ----------
+  async function home(r, my) {
+    const f = { c: r.q.get("c") || "", q: (r.q.get("q") || "").trim().slice(0, 80), s: r.q.get("s") || "", avail: r.q.get("o") !== "0", feat: r.q.get("f") === "feat" };
+    const filtered = !!(f.c || f.q || f.feat);
+    const mk = (extra) => { const p = new URLSearchParams(); const m = Object.assign({ c: f.c, q: f.q, s: f.s, o: f.avail ? "" : "0", f: f.feat ? "feat" : "" }, extra); for (const k in m) if (m[k]) p.set(k, m[k]); const s = p.toString(); return "#/" + (s ? "?" + s : ""); };
+    view.textContent = "";
+    if (shop && !shop.is_open) view.append(h("div", { class: "notice" }, "المتجر مغلق حالياً. يمكنك التصفح، ولا يمكن إرسال الطلبات الآن."));
+    if (!filtered) {
+      const b = branch();
+      view.append(h("section", { class: "hero" },
+        h("div", {}, h("h1", {}, shop.name), h("p", {}, "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام.")),
+        h("div", { class: "facts" }, h("span", { class: "chip" }, "الدفع ", h("b", {}, "عند الاستلام")), b ? h("span", { class: "chip" }, "الفرع: ", h("b", {}, b.name)) : null,
+          Number(shop.min_order) > 0 ? h("span", { class: "chip" }, "الحد الأدنى للطلب: ", h("b", {}, money(shop.min_order))) : null)));
+    }
+    view.append(h("div", { class: "layout" },
+      h("aside", { class: "side", "aria-label": "التصنيفات" }, h("h3", {}, "التصنيفات"),
+        h("a", { href: mk({ c: "", f: "" }), class: !f.c && !f.feat ? "on" : "" }, "كل المنتجات"),
+        cats.map((c) => h("a", { href: mk({ c: c.category || "_", f: "" }), class: (c.category || "_") === f.c ? "on" : "" }, h("div", {}, c.category || "بدون تصنيف"), h("span", {}, c.n)))),
+      h("section", {}, h("div", { class: "tools" },
+        h("label", {}, "الترتيب", h("select", { onchange: (e) => go(mk({ s: e.target.value })) },
+          [["", "المميزة أولاً"], ["pa", "السعر: الأقل أولاً"], ["pd", "السعر: الأعلى أولاً"], ["n", "الاسم"]].map(([v, t]) => h("option", { value: v, selected: v === f.s }, t)))),
+        h("label", {}, h("input", { type: "checkbox", checked: f.avail, onchange: (e) => go(mk({ o: e.target.checked ? "" : "0" })) }), "المتوفر في فرعي فقط"),
+        f.q ? h("span", { class: "chip" }, "بحث: " + f.q) : null, h("span", { class: "cnt", id: "cnt" }, "")),
+        h("div", { class: "grid", id: "grid" }), h("div", { class: "more", id: "more" }))));
+    const grid = view.querySelector("#grid"), more = view.querySelector("#more"), cnt = view.querySelector("#cnt");
+    const paint = () => {
+      grid.textContent = ""; prods.forEach((p) => grid.append(card(p)));
+      cnt.textContent = total + " منتج";
+      more.textContent = "";
+      if (!prods.length) grid.replaceWith(h("div", { class: "empty", id: "grid" }, f.q ? "لا نتائج لـ «" + f.q + "»." : "لا توجد منتجات في هذا الفرع حالياً."));
+      if (prods.length < total) more.append(h("button", { class: "btn ghost", type: "button", onclick: async (e) => { e.target.disabled = true; try { if (await loadProducts(f, false, busy)) paint(); } catch (_) { e.target.disabled = false; toast("تعذّر التحميل"); } } }, "عرض المزيد"));
+    };
+    try { if (await loadProducts(f, true, my)) paint(); } catch (_) { grid.replaceWith(h("div", { class: "empty" }, "تعذّر تحميل المنتجات. تحقق من الاتصال وأعد المحاولة.")); }
+  }
+
+  async function syncCart() {
+    const ids = Object.keys(cart); if (!ids.length) return {};
+    const r = await sb.from("pro_shop_products").select(COLS).eq("shop_id", shop.id).in("id", ids);
+    const map = {}; (r.data || []).forEach((p) => { map[p.id] = p; });
+    ids.forEach((id) => { const p = map[id]; if (p) { cart[id].pr = Number(p.price); cart[id].n = p.name; cart[id].u = p.unit || ""; cart[id].st = stepOf(p); cart[id].img = p.image_path || ""; cart[id].ic = p.icon || ""; } });
+    saveCart(); return map;
+  }
+  function lineThumb(l) { const u = imgUrl(l.img); return h("div", { class: "th" }, u ? h("img", { src: u, alt: "" }) : h("span", {}, l.ic || (l.cat || l.n || "؟").trim().charAt(0))); }
+  async function cartView(my) {
+    view.textContent = ""; view.append(h("p", { class: "boot" }, "جارٍ تحديث السلة…"));
+    let map = {}; try { map = await syncCart(); } catch (_) { /* نعرض ما في الذاكرة */ }
+    if (my !== undefined && my !== busy) return;
+    view.textContent = "";
+    const ids = Object.keys(cart);
+    if (!ids.length) { view.append(h("div", { class: "empty" }, h("p", {}, "سلتك فارغة."), h("a", { class: "btn acc", href: "#/" }, "ابدأ التسوّق"))); return; }
+    const bad = (id) => !map[id] || !avail(map[id]);
+    const anyBad = ids.some(bad);
+    const min = Number(shop.min_order) || 0, s = sub();
+    const lines = h("div", {});
+    const draw = () => {
+      lines.textContent = "";
+      Object.keys(cart).forEach((id) => {
+        const l = cart[id], p = map[id];
+        lines.append(h("div", { class: "line" + (bad(id) ? " bad" : "") }, lineThumb(l),
+          h("div", {}, h("div", { class: "nm" }, l.n), h("div", { class: "sub" }, money(l.pr) + (l.u ? " / " + l.u : "")), bad(id) ? h("div", { class: "err" }, "غير متوفر في هذا الفرع — احذفه للمتابعة") : null,
+            h("button", { class: "rm", type: "button", onclick: () => { delete cart[id]; saveCart(); render(); } }, "حذف")),
+          h("div", { class: "rt" }, p && !bad(id) ? stepper(p, () => render()) : null, h("div", { style: "font-weight:700;margin-top:6px" }, money(Math.round(l.pr * l.q * 100) / 100)))));
+      });
+    };
+    draw();
+    view.append(h("div", { class: "two" },
+      h("section", { class: "panel" }, h("h2", {}, "سلة التسوّق"), lines),
+      h("aside", { class: "panel" }, h("h2", {}, "ملخص الطلب"),
+        h("div", { class: "sum" }, h("div", {}, h("span", {}, "المجموع"), h("b", {}, money(s))), h("div", {}, h("span", {}, "التوصيل"), h("span", {}, "يُحسب في الخطوة التالية"))),
+        h("div", { class: "cod" }, "الدفع نقداً عند الاستلام"),
+        min > s ? h("p", { class: "err" }, "الحد الأدنى للطلب " + money(min) + ". أضف " + money(min - s) + " لإتمام الطلب.") : null,
+        !branchId ? h("p", { class: "err" }, "اختر الفرع أولاً.") : null,
+        shop.is_open ? null : h("p", { class: "err" }, "المتجر مغلق حالياً."),
+        h("button", { class: "btn acc full", type: "button", disabled: anyBad || min > s || !branchId || !shop.is_open, onclick: () => go("#/checkout") }, "متابعة إلى الطلب"),
+        h("a", { class: "btn ghost full", style: "margin-top:8px", href: "#/" }, "متابعة التسوّق"))));
+  }
+
+  function feeOf(a, s) { return a ? (a.free_over !== null && a.free_over !== undefined && s >= Number(a.free_over) ? 0 : Number(a.delivery_fee)) : null; }
+  let tsToken = "", tsWidget = null;
+  async function checkoutView(my) {
+    if (!cartCount()) { go("#/cart"); return; }
+    if (!branchId) { pickBranch(true); return; }
+    view.textContent = ""; view.append(h("p", { class: "boot" }, "جارٍ التحميل…"));
+    await loadAreas();
+    if (my !== undefined && my !== busy) return;
+    const saved = ls.get(key("cust"), {});
+    view.textContent = "";
+    const s = sub(), min = Number(shop.min_order) || 0;
+    const el = {
+      area: h("select", { id: "area", required: true }, h("option", { value: "" }, "اختر المنطقة…"), areas.map((a) => h("option", { value: a.id, selected: a.id === areaId }, a.name + " — توصيل " + (feeOf(a, s) === 0 ? "مجاني" : money(a.delivery_fee))))),
+      name: h("input", { type: "text", id: "nm", maxlength: "80", autocomplete: "name", value: saved.name || "" }),
+      phone: h("input", { type: "tel", id: "ph", maxlength: "20", inputmode: "tel", autocomplete: "tel", required: true, placeholder: "01xxxxxxxxx", value: saved.phone || "" }),
+      addr: h("textarea", { id: "ad", maxlength: "300", required: true, placeholder: "المدينة، الشارع، رقم المبنى، علامة مميزة…" }, saved.address || ""),
+      note: h("textarea", { id: "nt", maxlength: "300", style: "min-height:50px" }),
+      ok: h("input", { type: "checkbox", id: "ok" }),
+      err: h("div", { class: "err", role: "alert" }), btn: h("button", { class: "btn acc full", type: "submit", form: "ckf" }, "تأكيد الطلب — الدفع عند الاستلام"),
+      sum: h("div", { class: "sum" })
+    };
+    const drawSum = () => {
+      const a = areas.find((x) => x.id === el.area.value), fee = feeOf(a, s);
+      el.sum.textContent = "";
+      el.sum.append(h("div", {}, h("span", {}, "المجموع"), h("b", {}, money(s))), h("div", {}, h("span", {}, "التوصيل"), h("span", {}, fee === null ? "اختر المنطقة" : fee === 0 ? "مجاني" : money(fee))),
+        h("div", { class: "tot" }, h("span", {}, "الإجمالي عند الاستلام"), h("span", {}, fee === null ? money(s) + " + التوصيل" : money(s + fee))));
+    };
+    el.area.addEventListener("change", () => { areaId = el.area.value || null; if (areaId) ls.set(key("area"), areaId); drawSum(); });
+    const fld = (lab, ctl, hint) => h("div", { class: "fld" }, h("label", { for: ctl.id }, lab), ctl, hint ? h("small", {}, hint) : null);
+    const form = h("form", { id: "ckf", novalidate: true, onsubmit: submit },
+      h("section", { class: "panel" }, h("h2", {}, "بيانات التوصيل"),
+        h("p", { class: "pcat" }, "التوصيل من: " + (branch() ? branch().name : "")),
+        fld("المنطقة", el.area), fld("الاسم (اختياري)", el.name), fld("رقم الهاتف", el.phone, "للتواصل معك عند وصول الطلب"), fld("العنوان بالتفصيل", el.addr), fld("ملاحظات (اختياري)", el.note),
+        h("div", { class: "fld" }, h("label", { style: "font-weight:400;display:flex;gap:8px;align-items:flex-start" }, el.ok, h("span", {}, "أوافق على استخدام بياناتي لتوصيل هذا الطلب فقط، وأقرّ بقراءة ", h("a", { href: "#/privacy", target: "_blank" }, "سياسة الخصوصية"), "."))),
+        h("div", { id: "ts" }), el.err));
+    const aside = h("aside", { class: "panel" }, h("h2", {}, "ملخص الطلب"),
+      Object.values(cart).map((l) => h("div", { class: "sum", style: "margin-bottom:4px;font-size:14px" }, h("div", {}, h("span", {}, qfmt(l.q) + (l.u ? " " + l.u : "") + " × " + l.n), h("span", {}, money(Math.round(l.pr * l.q * 100) / 100))))),
+      h("hr", { style: "border:0;border-top:1px solid var(--line)" }), el.sum, h("div", { class: "cod" }, "الدفع نقداً عند الاستلام. لا يُطلب منك أي دفع الآن."), el.btn,
+      h("a", { class: "btn ghost full", style: "margin-top:8px", href: "#/cart" }, "العودة للسلة"));
+    view.append(h("div", { class: "two" }, form, aside)); drawSum();
+    if (C.TURNSTILE_SITEKEY) loadTurnstile();
+    async function submit(e) {
+      e.preventDefault(); el.err.textContent = "";
+      const phone = el.phone.value.replace(/[\s\-()]/g, "");
+      if (!el.area.value) return fail("اختر منطقة التوصيل.");
+      if (!/^\+?[0-9]{7,15}$/.test(phone)) return fail(ERR.BAD_PHONE);
+      if (el.addr.value.trim().length < 5) return fail(ERR.BAD_ADDRESS);
+      if (min > s) return fail("لم تبلغ الحد الأدنى للطلب (" + money(min) + ").");
+      if (!el.ok.checked) return fail("يلزم الموافقة على استخدام البيانات لإتمام الطلب.");
+      if (C.TURNSTILE_SITEKEY && !tsToken) return fail("أكمل التحقق الأمني أولاً.");
+      el.btn.disabled = true; el.btn.textContent = "جارٍ إرسال الطلب…";
+      try {
+        const res = await fetch(C.ORDER_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY },
+          body: JSON.stringify({ action: "order", slug: SLUG, branch: branchId, area: el.area.value, name: el.name.value.trim(), phone, address: el.addr.value.trim(), note: el.note.value.trim(), ts: tsToken,
+            items: Object.keys(cart).map((id) => ({ p: id, q: cart[id].q })) }) });
+        const j = await res.json().catch(() => ({ ok: false, err: "SERVER" }));
+        if (!j.ok) { resetTs(); return fail((j.err === "MIN_ORDER" && j.min ? "الحد الأدنى للطلب " + money(j.min) : ERR[j.err]) || ERR.SERVER); }
+        ls.set(key("cust"), { name: el.name.value.trim(), phone, address: el.addr.value.trim() });
+        ls.set(key("last"), { no: j.order_no, phone, total: j.total, fee: j.fee, at: Date.now() });
+        cart = {}; saveCart(); go("#/done/" + j.order_no);
+      } catch (_) { resetTs(); fail("تعذّر الاتصال. تحقق من الإنترنت وأعد المحاولة."); }
+    }
+    function fail(m) { el.err.textContent = m; el.btn.disabled = false; el.btn.textContent = "تأكيد الطلب — الدفع عند الاستلام"; el.err.scrollIntoView({ block: "center" }); }
+  }
+  function loadTurnstile() {
+    tsToken = "";
+    const mount = () => { const box = document.getElementById("ts"); if (box && window.turnstile) tsWidget = window.turnstile.render(box, { sitekey: C.TURNSTILE_SITEKEY, callback: (t) => { tsToken = t; }, "expired-callback": () => { tsToken = ""; } }); };
+    if (window.turnstile) return mount();
+    const sc = document.createElement("script"); sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = mount; document.head.append(sc);
+  }
+  function resetTs() { tsToken = ""; try { if (window.turnstile && tsWidget !== null) window.turnstile.reset(tsWidget); } catch (_) { /* */ } }
+
+  function doneView(no) {
+    const last = ls.get(key("last"), null);
+    view.textContent = "";
+    view.append(h("div", { class: "panel done" }, h("h1", {}, "تم استلام طلبك"), h("div", { class: "no" }, "#" + no),
+      last && String(last.no) === String(no) ? h("p", {}, "الإجمالي عند الاستلام: ", h("b", {}, money(last.total))) : null,
+      h("div", { class: "cod", style: "display:inline-block" }, "الدفع نقداً عند الاستلام"),
+      h("p", {}, "سيتواصل معك المتجر على رقم هاتفك لتأكيد الطلب وموعد التوصيل. احتفظ برقم الطلب لتتبّعه."),
+      h("p", {}, h("a", { class: "btn acc", href: "#/track?no=" + encodeURIComponent(no) }, "تتبّع الطلب"), " ", h("a", { class: "btn ghost", href: "#/" }, "متابعة التسوّق"))));
+  }
+  function trackView(r) {
+    const last = ls.get(key("last"), {});
+    view.textContent = "";
+    const no = h("input", { type: "text", id: "tn", inputmode: "numeric", maxlength: "12", value: r.q.get("no") || (last.no || ""), required: true });
+    const ph = h("input", { type: "tel", id: "tp", maxlength: "20", value: last.phone || "", required: true });
+    const out = h("div", {}), err = h("div", { class: "err", role: "alert" });
+    view.append(h("div", { class: "panel", style: "max-width:560px;margin:auto" }, h("h1", { style: "font-size:22px" }, "تتبّع طلبك"),
+      h("form", { onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = ""; out.textContent = "";
+        try {
+          const res = await fetch(C.ORDER_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY }, body: JSON.stringify({ action: "track", slug: SLUG, no: Number(no.value), phone: ph.value.replace(/[\s\-()]/g, "") }) });
+          const j = await res.json();
+          if (!j.ok) { err.textContent = ERR[j.err] || ERR.SERVER; return; }
+          const order = ["new", "preparing", "out", "done"], i = order.indexOf(j.status);
+          out.append(j.status === "cancelled" ? h("div", { class: "notice" }, "هذا الطلب ملغي.") : h("div", { class: "trk" }, order.map((s2, k) => h("div", { class: k <= i ? "on" : "" }, STATUS[s2]))),
+            h("p", {}, "الإجمالي: ", h("b", {}, money(j.total)), " — الدفع عند الاستلام"));
+        } catch (_) { err.textContent = ERR.SERVER; }
+      } }, h("div", { class: "fld" }, h("label", { for: "tn" }, "رقم الطلب"), no), h("div", { class: "fld" }, h("label", { for: "tp" }, "رقم الهاتف المستخدم في الطلب"), ph), err, h("button", { class: "btn acc", type: "submit" }, "عرض الحالة")), out));
+  }
+  function privacyView() {
+    view.textContent = "";
+    view.append(h("article", { class: "panel", style: "max-width:760px;margin:auto" }, h("h1", { style: "font-size:22px" }, "سياسة الخصوصية"),
+      h("p", {}, "نجمع فقط ما يلزم لتوصيل طلبك: الاسم (اختياري)، رقم الهاتف، العنوان، الملاحظات، والمنتجات المطلوبة."),
+      h("p", {}, "نستخدم هذه البيانات للتواصل معك وتوصيل الطلب فقط، ولا نبيعها ولا نشاركها مع جهة إعلانية."),
+      h("p", {}, "تُحذف بيانات الطلبات تلقائياً بعد المدة التي يحددها المتجر. وتُحفظ السلة وبيانات التوصيل في متصفحك أنت لتسهيل طلبك القادم، ويمكنك حذفها بمسح بيانات الموقع من المتصفح."),
+      h("p", {}, "الدفع عند الاستلام فقط؛ لا نطلب منك أي بيانات بطاقة أو حساب بنكي."),
+      shop && shop.phone ? h("p", {}, "لطلب حذف بيانات طلب معيّن تواصل مع المتجر على: " + shop.phone) : null,
+      h("a", { class: "btn ghost", href: "#/" }, "العودة للمتجر")));
+  }
+
+  // ---------- التشغيل ----------
+  async function render(soft) {
+    const my = ++busy;
+    if (!shop) return;
+    const r = route(), p0 = r.parts[0] || "";
+    drawHeader(); drawCount();
+    window.scrollTo(0, 0);
+    const needs = ["privacy", "track", "done"].indexOf(p0) < 0;
+    if (needs && !branches.length) { view.textContent = ""; view.append(h("div", { class: "empty" }, "المتجر قيد الإعداد. عُد لاحقاً.")); return; }
+    if (needs && !branchId) { view.textContent = ""; if (!document.querySelector(".ov")) pickBranch(true); return; }
+    if (p0 === "cart") await cartView(my);
+    else if (p0 === "checkout") await checkoutView(my);
+    else if (p0 === "done") doneView(r.parts[1] || "");
+    else if (p0 === "track") trackView(r);
+    else if (p0 === "privacy") privacyView();
+    else { if (!cats.length) { await loadCats(); drawHeader(); } if (my === busy) await home(r, my); }
+  }
+  function fatal(msg) {
+    app.textContent = "";
+    app.append(h("div", { class: "wrap" }, h("div", { class: "panel done" }, h("h1", {}, msg), h("p", {}, "تأكد من الرابط الذي أرسله لك المتجر."))),
+      h("footer", { class: "foot" }, h("a", { href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
+  }
+  async function init() {
+    if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(SLUG)) return fatal("رابط المتجر غير مكتمل");
+    let ok = false; try { ok = await loadShop(); } catch (_) { return fatal("تعذّر الاتصال بالمتجر"); }
+    if (!ok) return fatal("المتجر غير موجود أو غير مفعّل");
+    shell();
+    window.addEventListener("hashchange", () => render());
+    await render();
+  }
+  init();
+})();
