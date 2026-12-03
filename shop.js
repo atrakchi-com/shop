@@ -81,13 +81,13 @@
       h("span", { "aria-live": "polite" }, qfmt(l.q) + (p.unit ? " " + p.unit : "")),
       h("button", { type: "button", "aria-label": "زيادة", onclick: () => hit(1) }, "+"));
   }
-  function actionOf(p, rerender) {
+  function actionOf(p, rerender, compact) {
     const box = h("div", { class: "act" });
     const draw = () => {
       box.textContent = "";
-      if (!avail(p)) { box.append(h("button", { class: "btn full", disabled: true }, "غير متوفر")); return; }
+      if (!avail(p)) { box.append(compact ? h("button", { class: "add", disabled: true, type: "button", "aria-label": "غير متوفر" }, "+") : h("button", { class: "btn full", disabled: true }, "غير متوفر")); return; }
       if (cart[p.id]) box.append(stepper(p, () => { draw(); rerender && rerender(); }));
-      else box.append(h("button", { class: "btn acc full", type: "button", onclick: () => { addToCart(p, stepOf(p)); draw(); toast("أُضيف إلى السلة"); } }, "أضف إلى السلة"));
+      else box.append(h("button", { class: compact ? "add" : "btn acc full", type: "button", "aria-label": "أضف إلى السلة", onclick: () => { addToCart(p, stepOf(p)); draw(); toast("أُضيف إلى السلة"); } }, compact ? "+" : "أضف إلى السلة"));
     };
     draw(); return box;
   }
@@ -97,10 +97,11 @@
       !ok ? h("span", { class: "badge o" }, "غير متوفر") : off >= 1 ? h("span", { class: "badge" }, "خصم " + off + "%") : null,
       h("button", { class: "pimg", type: "button", "aria-label": p.name, onclick: () => detail(p) }, visual(p)),
       h("div", { class: "pbody" },
-        h("button", { class: "pname", type: "button", onclick: () => detail(p) }, p.name),
         p.category ? h("div", { class: "pcat" }, p.category) : null,
-        h("div", { class: "price" }, h("b", {}, money(p.price)), p.unit ? h("span", { class: "u" }, "/ " + p.unit) : null, off ? h("s", {}, num(p.old_price)) : null),
-        actionOf(p)));
+        h("button", { class: "pname", type: "button", onclick: () => detail(p) }, p.name),
+        h("div", { class: "foot-row" },
+          h("div", { class: "price" }, h("b", {}, money(p.price) + (p.unit ? " / " + p.unit : "")), off ? h("s", {}, num(p.old_price)) : null),
+          actionOf(p, null, true))));
   }
   function modal(title, body, onClose, lock) {
     const close = () => { ov.remove(); document.removeEventListener("keydown", esc); onClose && onClose(); };
@@ -123,9 +124,10 @@
 
   // ---------- تحميل البيانات ----------
   async function loadShop() {
-    const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency").eq("slug", SLUG).maybeSingle();
+    const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency,hero_path,hero_title,hero_sub,accent").eq("slug", SLUG).maybeSingle();
     if (error || !data) return false;
     shop = data; document.title = shop.name;
+    if (/^#[0-9a-fA-F]{6}$/.test(shop.accent || "")) { const r = document.documentElement.style; r.setProperty("--accent", shop.accent); r.setProperty("--accent-soft", "color-mix(in srgb," + shop.accent + " 12%, #fff)"); const n = parseInt(shop.accent.slice(1), 16), lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)); r.setProperty("--accent-ink", lum > 170 ? "#1D2320" : "#fff"); }
     const b = await sb.from("pro_shop_branches").select("id,name,address,is_open,sort_order").eq("shop_id", shop.id).order("sort_order").order("name");
     branches = b.data || [];
     if (!branches.some((x) => x.id === branchId && x.is_open)) { branchId = null; ls.del(key("branch")); }
@@ -188,12 +190,13 @@
     searchIn.value = route().q.get("q") || "";
     app.append(
       h("a", { href: "#main", class: "tbtn", style: "position:absolute;inset-inline-start:-999px" }, "تخطَّ إلى المحتوى"),
+      h("div", { class: "ann" }, "اطلب الآن والدفع ", h("b", {}, "نقداً عند الاستلام"), shop && Number(shop.min_order) > 0 ? " — الحد الأدنى للطلب " + money(shop.min_order) : ""),
       h("header", { class: "top" }, h("div", { class: "top-in" },
-        h("a", { class: "brand", href: "#/" }, shop ? shop.name : "المتجر", h("small", {}, "اطلب الآن والدفع عند الاستلام")),
-        h("form", { class: "search", role: "search", onsubmit: (e) => { e.preventDefault(); const v = searchIn.value.trim(); go("#/" + (v ? "?q=" + encodeURIComponent(v) : "")); } }, searchIn, h("button", { type: "submit" }, "بحث")),
+        h("a", { class: "brand", href: "#/" }, h("i", { "aria-hidden": "true" }, shop ? (shop.name || "؟").trim().charAt(0) : "؟"), h("span", {}, shop ? shop.name : "المتجر")),
+        h("form", { class: "search", role: "search", onsubmit: (e) => { e.preventDefault(); const v = searchIn.value.trim(); go("#/" + (v ? "?q=" + encodeURIComponent(v) : "")); } }, searchIn, h("button", { type: "submit", "aria-label": "بحث" }, "بحث")),
         h("div", { class: "tb" },
-          h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "التوصيل من", brEl),
-          h("a", { class: "tbtn hide-s", href: "#/track" }, "تتبّع", h("b", {}, "طلبك")),
+          h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "التوصيل:", brEl),
+          h("a", { class: "tbtn hide-s", href: "#/track" }, "تتبّع طلبك"),
           h("a", { class: "tbtn cartb", href: "#/cart", "aria-label": "السلة" }, "السلة", countEl)))),
       h("nav", { class: "cats", "aria-label": "التصنيفات" }, catsIn),
       view,
@@ -218,16 +221,19 @@
     if (shop && !shop.is_open) view.append(h("div", { class: "notice" }, "المتجر مغلق حالياً. يمكنك التصفح، ولا يمكن إرسال الطلبات الآن."));
     if (!filtered) {
       const b = branch();
-      view.append(h("section", { class: "hero" },
-        h("div", {}, h("h1", {}, shop.name), h("p", {}, "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام.")),
-        h("div", { class: "facts" }, h("span", { class: "chip" }, "الدفع ", h("b", {}, "عند الاستلام")), b ? h("span", { class: "chip" }, "الفرع: ", h("b", {}, b.name)) : null,
-          Number(shop.min_order) > 0 ? h("span", { class: "chip" }, "الحد الأدنى للطلب: ", h("b", {}, money(shop.min_order))) : null)));
+      const himg = imgUrl(shop.hero_path);
+      view.append(h("section", { class: "hero" + (himg ? " has-img" : "") },
+        himg ? h("img", { class: "bg", src: himg, alt: "", width: 1280, height: 400, fetchpriority: "high" }) : null,
+        h("div", { class: "in" }, h("h1", {}, shop.hero_title || shop.name), h("p", {}, shop.hero_sub || "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام."),
+          h("a", { class: "cta", href: "#/", onclick: (e) => { e.preventDefault(); const g = document.getElementById("grid"); g && g.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "تسوّق الآن"),
+          h("div", { class: "facts" }, b ? h("span", { class: "chip" }, "الفرع: ", h("b", {}, b.name)) : null))));
     }
     view.append(h("div", { class: "layout" },
-      h("aside", { class: "side", "aria-label": "التصنيفات" }, h("h3", {}, "التصنيفات"),
-        h("a", { href: mk({ c: "", f: "" }), class: !f.c && !f.feat ? "on" : "" }, "كل المنتجات"),
-        cats.map((c) => h("a", { href: mk({ c: c.category || "_", f: "" }), class: (c.category || "_") === f.c ? "on" : "" }, h("div", {}, c.category || "بدون تصنيف"), h("span", {}, c.n)))),
-      h("section", {}, h("div", { class: "tools" },
+      h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, f.q ? "نتائج البحث" : f.feat ? "المنتجات المميزة" : "جميع المنتجات")),
+        h("nav", { class: "chips", "aria-label": "التصنيفات" },
+          h("a", { href: mk({ c: "", f: "" }), class: !f.c && !f.feat ? "on" : "" }, "الكل"),
+          cats.slice(0, 40).map((c) => h("a", { href: mk({ c: c.category || "_", f: "" }), class: (c.category || "_") === f.c ? "on" : "" }, (c.category || "بدون تصنيف") + " (" + c.n + ")"))),
+        h("div", { class: "tools" },
         h("label", {}, "الترتيب", h("select", { onchange: (e) => go(mk({ s: e.target.value })) },
           [["", "المميزة أولاً"], ["pa", "السعر: الأقل أولاً"], ["pd", "السعر: الأعلى أولاً"], ["n", "الاسم"]].map(([v, t]) => h("option", { value: v, selected: v === f.s }, t)))),
         h("label", {}, h("input", { type: "checkbox", checked: f.avail, onchange: (e) => go(mk({ o: e.target.checked ? "" : "0" })) }), "المتوفر في فرعي فقط"),
