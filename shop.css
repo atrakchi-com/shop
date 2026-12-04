@@ -160,11 +160,13 @@ textarea{width:100%;min-height:70px;resize:vertical}
 .trk{display:flex;gap:0;margin:16px 0;flex-wrap:wrap}
 .trk div{flex:1 1 90px;text-align:center;padding:8px 4px;border-bottom:4px solid var(--line2);color:var(--muted);font-size:14px}
 .trk div.on{border-bottom-color:var(--accent);color:var(--ink);font-weight:700}
-.foot{max-width:1200px;margin:0 auto;padding:18px 14px;text-align:center;font-size:13px;color:var(--muted);border-top:1px solid var(--line)}
+/* شريط تذييل رفيع ثابت أسفل الشاشة: لا يرتفع ولا يتحرك عند التمرير */
+body{padding-bottom:34px}
+.foot{position:fixed;inset-inline:0;bottom:0;z-index:40;background:#fff;border-top:1px solid var(--line);padding:6px 10px;display:flex;align-items:center;justify-content:center;gap:12px;font-size:11px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden}
 .foot a{color:var(--muted);text-decoration:none}
 .foot a b{color:var(--accent-text,var(--accent));font-weight:600}
-.foot .links{margin-bottom:6px}.foot .links a{margin:0 8px;text-decoration:underline}
-.foot a.cp{font-size:11px;color:#A3A39B;opacity:.85}
+.foot .links{margin:0;flex:none}.foot .links a{margin:0;text-decoration:underline;font-size:11px}
+.foot a.cp{font-size:11px;color:#9A9A92;opacity:.9;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .foot a.cp b{color:inherit;font-weight:600}
 /* نافذة المنتج بعد الإضافة */
 .after{margin-top:12px}
@@ -200,4 +202,5 @@ textarea{width:100%;min-height:70px;resize:vertical}
   .line{grid-template-columns:52px 1fr}
   .line .rt{grid-column:1/-1;text-align:start;display:flex;justify-content:space-between;align-items:center}
 }
+@media(max-width:480px){.foot{gap:8px;padding:6px 6px}.foot .links a,.foot a.cp{font-size:10px}}
 @media print{.top,.cats,.foot,.btn,.ann{display:none}}

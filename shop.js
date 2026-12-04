@@ -361,8 +361,10 @@
       if (el.addr.value.trim().length < 5) return fail(ERR.BAD_ADDRESS);
       if (min > s) return fail("لم تبلغ الحد الأدنى للطلب (" + money(min) + ").");
       if (!el.ok.checked) return fail("يلزم الموافقة على استخدام البيانات لإتمام الطلب.");
-      if (C.TURNSTILE_SITEKEY && !tsToken) return fail("أكمل التحقق الأمني أولاً.");
       el.btn.disabled = true; el.btn.textContent = "جارٍ إرسال الطلب…";
+      // التحقق يجري بصمت في الخلفية: ننتظر رمزه حتى 10 ثوانٍ قبل أن نطلب من الزبون إكماله بنفسه
+      if (C.TURNSTILE_SITEKEY && !tsToken) { for (let i = 0; i < 40 && !tsToken; i++) await new Promise((r) => setTimeout(r, 250)); }
+      if (C.TURNSTILE_SITEKEY && !tsToken) { el.btn.disabled = false; el.btn.textContent = "تأكيد الطلب — الدفع عند الاستلام"; return fail("أكمل التحقق الأمني الظاهر أعلاه ثم أعد المحاولة."); }
       try {
         const res = await fetch(C.ORDER_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY },
           body: JSON.stringify({ action: "order", slug: SLUG, branch: branchId, area: el.area.value, name: el.name.value.trim(), phone, address: el.addr.value.trim(), note: el.note.value.trim(), ts: tsToken,
@@ -378,7 +380,7 @@
   }
   function loadTurnstile() {
     tsToken = "";
-    const mount = () => { const box = document.getElementById("ts"); if (box && window.turnstile) tsWidget = window.turnstile.render(box, { sitekey: C.TURNSTILE_SITEKEY, callback: (t) => { tsToken = t; }, "expired-callback": () => { tsToken = ""; } }); };
+    const mount = () => { const box = document.getElementById("ts"); if (box && window.turnstile) tsWidget = window.turnstile.render(box, { sitekey: C.TURNSTILE_SITEKEY, appearance: "interaction-only", callback: (t) => { tsToken = t; }, "expired-callback": () => { tsToken = ""; } }); };
     if (window.turnstile) return mount();
     const sc = document.createElement("script"); sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = mount; document.head.append(sc);
   }
