@@ -5,6 +5,6 @@ window.SHOP_CONFIG = {
   // رابط دالة استقبال الطلب (Edge Function: shop-order)
   ORDER_URL: "https://dktdatxqjanqjwjgfbbm.supabase.co/functions/v1/shop-order",
   // مفتاح موقع Cloudflare Turnstile (اختياري). اتركه فارغاً لتعطيل التحقق، وإن وضعته ضع السر TURNSTILE_SECRET في Supabase.
-  TURNSTILE_SITEKEY: "",
+  TURNSTILE_SITEKEY: "0x4AAAAAAGfwTCk8nX_vS_cL",
   PAGE_SIZE: 24
 };

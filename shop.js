@@ -21,6 +21,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* */ } },
     del(k) { try { localStorage.removeItem(k); } catch (_) { /* */ } }
   };
+  const PHONE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25c1.1.37 2.3.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>';
   function h(tag, props, ...kids) {
     const e = document.createElement(tag);
     for (const k in props || {}) {
@@ -28,7 +29,7 @@
       if (v === undefined || v === null || v === false) continue;
       if (k === "class") e.className = v; else if (k === "text") e.textContent = v;
       else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-      else if (k === "value") e.value = v; else if (k === "checked") e.checked = !!v;
+      else if (k === "html") e.innerHTML = v; else if (k === "value") e.value = v; else if (k === "checked") e.checked = !!v;
       else e.setAttribute(k, v === true ? "" : v);
     }
     for (const kid of kids.flat()) { if (kid === null || kid === undefined || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
@@ -81,13 +82,13 @@
       h("span", { "aria-live": "polite" }, qfmt(l.q) + (p.unit ? " " + p.unit : "")),
       h("button", { type: "button", "aria-label": "زيادة", onclick: () => hit(1) }, "+"));
   }
-  function actionOf(p, rerender, compact) {
+  function actionOf(p, rerender, compact, onAdd) {
     const box = h("div", { class: "act" });
     const draw = () => {
       box.textContent = "";
       if (!avail(p)) { box.append(compact ? h("button", { class: "add", disabled: true, type: "button", "aria-label": "غير متوفر" }, "+") : h("button", { class: "btn full", disabled: true }, "غير متوفر")); return; }
       if (cart[p.id]) box.append(stepper(p, () => { draw(); rerender && rerender(); }));
-      else box.append(h("button", { class: compact ? "add" : "btn acc full", type: "button", "aria-label": "أضف إلى السلة", onclick: () => { addToCart(p, stepOf(p)); draw(); toast("أُضيف إلى السلة"); } }, compact ? "+" : "أضف إلى السلة"));
+      else box.append(h("button", { class: compact ? "add" : "btn acc full", type: "button", "aria-label": "أضف إلى السلة", onclick: () => { addToCart(p, stepOf(p)); draw(); if (onAdd) onAdd(true); else toast("أُضيف إلى السلة"); } }, compact ? "+" : "أضف إلى السلة"));
     };
     draw(); return box;
   }
@@ -112,14 +113,26 @@
   }
   function detail(p) {
     const off = p.old_price && Number(p.old_price) > Number(p.price);
-    modal(p.name, h("div", { class: "pd" },
+    let close = null;
+    const after = h("div", { class: "after" });
+    const refresh = (added) => {
+      after.textContent = "";
+      if (!cart[p.id]) return;
+      after.append(h("div", { class: "ok-add", role: "status" }, added ? "✓ أُضيف إلى السلة" : "✓ في سلتك"),
+        h("div", { class: "two-btn" },
+          h("button", { class: "btn ghost", type: "button", onclick: () => close && close() }, "إكمال التسوّق"),
+          h("button", { class: "btn acc", type: "button", onclick: () => { close && close(); go("#/cart"); } }, "إلى السلة 🛒")));
+      if (added) { try { after.scrollIntoView({ block: "nearest" }); } catch (_) { /* */ } }
+    };
+    close = modal(p.name, h("div", { class: "pd" },
       h("div", { class: "pimg" }, visual(p, true)),
       h("div", {},
         p.category ? h("div", { class: "pcat" }, p.category) : null,
         h("div", { class: "price", style: "margin:8px 0" }, h("b", { style: "font-size:24px" }, money(p.price)), p.unit ? h("span", { class: "u" }, "/ " + p.unit) : null, off ? h("s", {}, num(p.old_price)) : null),
         p.descr ? h("p", {}, p.descr) : null,
         h("p", { class: avail(p) ? "" : "err" }, avail(p) ? "متوفر في " + (branch() ? branch().name : "الفرع") : "غير متوفر في الفرع المختار"),
-        actionOf(p))), () => render(true));
+        actionOf(p, () => refresh(false), false, refresh), after)), () => render(true));
+    refresh(false);
   }
 
   // ---------- تحميل البيانات ----------
@@ -127,7 +140,13 @@
     const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency,hero_path,hero_title,hero_sub,accent").eq("slug", SLUG).maybeSingle();
     if (error || !data) return false;
     shop = data; document.title = shop.name;
-    if (/^#[0-9a-fA-F]{6}$/.test(shop.accent || "")) { const r = document.documentElement.style; r.setProperty("--accent", shop.accent); r.setProperty("--accent-soft", "color-mix(in srgb," + shop.accent + " 12%, #fff)"); const n = parseInt(shop.accent.slice(1), 16), lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)); r.setProperty("--accent-ink", lum > 170 ? "#1D2320" : "#fff"); }
+    if (/^#[0-9a-fA-F]{6}$/.test(shop.accent || "")) { const r = document.documentElement.style; r.setProperty("--accent", shop.accent); r.setProperty("--accent-soft", "color-mix(in srgb," + shop.accent + " 12%, #fff)"); const n = parseInt(shop.accent.slice(1), 16), lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)); r.setProperty("--accent-ink", lum > 170 ? "#1D2320" : "#fff");
+      const rl = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }, L = 0.2126 * rl(n >> 16) + 0.7152 * rl((n >> 8) & 255) + 0.0722 * rl(n & 255), GL = 0.5736, cr = (Math.max(L, GL) + 0.05) / (Math.min(L, GL) + 0.05);
+      document.documentElement.classList.toggle("lowgold", cr < 3);
+      // نص بلون المتجر على خلفية بيضاء: نُغمّق اللون تلقائياً إن كان فاتحاً (تباين 4.5 على الأقل)
+      let k = 1, tc = n; const wc = (x) => 1.05 / (x + 0.05);
+      for (; k > 0.2 && wc(0.2126 * rl((tc >> 16) & 255) + 0.7152 * rl((tc >> 8) & 255) + 0.0722 * rl(tc & 255)) < 4.5; k -= 0.05) { const f = (v) => Math.round(v * (k - 0.05)); tc = (f(n >> 16) << 16) | (f((n >> 8) & 255) << 8) | f(n & 255); }
+      if (k < 1) r.setProperty("--accent-text", "#" + tc.toString(16).padStart(6, "0")); }
     const b = await sb.from("pro_shop_branches").select("id,name,address,is_open,sort_order").eq("shop_id", shop.id).order("sort_order").order("name");
     branches = b.data || [];
     if (!branches.some((x) => x.id === branchId && x.is_open)) { branchId = null; ls.del(key("branch")); }
@@ -196,13 +215,14 @@
         h("form", { class: "search", role: "search", onsubmit: (e) => { e.preventDefault(); const v = searchIn.value.trim(); go("#/" + (v ? "?q=" + encodeURIComponent(v) : "")); } }, searchIn, h("button", { type: "submit", "aria-label": "بحث" }, "بحث")),
         h("div", { class: "tb" },
           h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "التوصيل:", brEl),
-          h("a", { class: "tbtn hide-s", href: "#/track" }, "تتبّع طلبك"),
+          h("a", { class: "tbtn trackb", href: "#/track" }, "تتبّع طلبك"),
+          shop && shop.phone ? h("a", { class: "tbtn callb", href: "tel:" + shop.phone.replace(/[^\d+]/g, ""), "aria-label": "اتصل بنا: " + shop.phone, title: "اتصل بنا: " + shop.phone, html: PHONE_SVG }) : null,
           h("a", { class: "tbtn cartb", href: "#/cart", "aria-label": "السلة" }, "السلة", countEl)))),
       h("nav", { class: "cats", "aria-label": "التصنيفات" }, catsIn),
       view,
       h("footer", { class: "foot" },
-        h("div", { class: "links" }, h("a", { href: "#/privacy" }, "الخصوصية"), h("a", { href: "#/track" }, "تتبّع طلب"), shop && shop.phone ? h("a", { href: "tel:" + shop.phone.replace(/[^\d+]/g, "") }, "اتصل بنا: " + shop.phone) : null),
-        h("a", { href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
+        h("div", { class: "links" }, h("a", { href: "#/privacy" }, "الخصوصية")),
+        h("a", { class: "cp", href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
     drawCount(); drawHeader();
   }
   function pickBranch(force) {
@@ -288,8 +308,8 @@
         min > s ? h("p", { class: "err" }, "الحد الأدنى للطلب " + money(min) + ". أضف " + money(min - s) + " لإتمام الطلب.") : null,
         !branchId ? h("p", { class: "err" }, "اختر الفرع أولاً.") : null,
         shop.is_open ? null : h("p", { class: "err" }, "المتجر مغلق حالياً."),
-        h("button", { class: "btn acc full", type: "button", disabled: anyBad || min > s || !branchId || !shop.is_open, onclick: () => go("#/checkout") }, "متابعة إلى الطلب"),
-        h("a", { class: "btn ghost full", style: "margin-top:8px", href: "#/" }, "متابعة التسوّق"))));
+        h("button", { class: "btn acc full", type: "button", disabled: anyBad || min > s || !branchId || !shop.is_open, onclick: () => go("#/checkout") }, "إكمال الطلب"),
+        h("a", { class: "btn ghost full", style: "margin-top:8px", href: "#/" }, "إكمال التسوّق"))));
   }
 
   function feeOf(a, s) { return a ? (a.free_over !== null && a.free_over !== undefined && s >= Number(a.free_over) ? 0 : Number(a.delivery_fee)) : null; }
@@ -371,7 +391,7 @@
       last && String(last.no) === String(no) ? h("p", {}, "الإجمالي عند الاستلام: ", h("b", {}, money(last.total))) : null,
       h("div", { class: "cod", style: "display:inline-block" }, "الدفع نقداً عند الاستلام"),
       h("p", {}, "سيتواصل معك المتجر على رقم هاتفك لتأكيد الطلب وموعد التوصيل. احتفظ برقم الطلب لتتبّعه."),
-      h("p", {}, h("a", { class: "btn acc", href: "#/track?no=" + encodeURIComponent(no) }, "تتبّع الطلب"), " ", h("a", { class: "btn ghost", href: "#/" }, "متابعة التسوّق"))));
+      h("p", {}, h("a", { class: "btn acc", href: "#/track?no=" + encodeURIComponent(no) }, "تتبّع الطلب"), " ", h("a", { class: "btn ghost", href: "#/" }, "إكمال التسوّق"))));
   }
   function trackView(r) {
     const last = ls.get(key("last"), {});
@@ -423,7 +443,7 @@
   function fatal(msg) {
     app.textContent = "";
     app.append(h("div", { class: "wrap" }, h("div", { class: "panel done" }, h("h1", {}, msg), h("p", {}, "تأكد من الرابط الذي أرسله لك المتجر."))),
-      h("footer", { class: "foot" }, h("a", { href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
+      h("footer", { class: "foot" }, h("a", { class: "cp", href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
   }
   async function init() {
     if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(SLUG)) return fatal("رابط المتجر غير مكتمل");
