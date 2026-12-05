@@ -179,7 +179,7 @@
   async function loadProducts(f, reset, my) {
     const base = reset ? [] : prods;
     let q = sb.from("pro_shop_products").select(COLS, { count: "exact" }).eq("shop_id", shop.id);
-    if (branchId && f.avail) q = q.eq("availability->>" + branchId, "true");
+    if (branchId) q = q.eq("availability->>" + branchId, "true");
     if (f.c === "_") q = q.is("category", null); else if (f.c) q = q.eq("category", f.c);
     if (f.q) q = q.ilike("name", "%" + escLike(f.q) + "%");
     if (f.feat) q = q.eq("featured", true);
@@ -190,7 +190,7 @@
     const r = await q.range(from, from + C.PAGE_SIZE - 1);
     if (my !== undefined && my !== busy) return false;
     if (r.error) throw r.error;
-    prods = base.concat(r.data || []); total = r.count == null ? prods.length : r.count;
+    prods = base.concat((r.data || []).filter((p) => maxOf(p) > 0)); total = r.count == null ? prods.length : r.count;
     return true;
   }
 
@@ -262,7 +262,6 @@
         h("div", { class: "tools" },
         h("label", {}, "الترتيب", h("select", { onchange: (e) => go(mk({ s: e.target.value })) },
           [["", "المميزة أولاً"], ["pa", "السعر: الأقل أولاً"], ["pd", "السعر: الأعلى أولاً"], ["n", "الاسم"]].map(([v, t]) => h("option", { value: v, selected: v === f.s }, t)))),
-        h("label", {}, h("input", { type: "checkbox", checked: f.avail, onchange: (e) => go(mk({ o: e.target.checked ? "" : "0" })) }), "المتوفر في فرعي فقط"),
         f.q ? h("span", { class: "chip" }, "بحث: " + f.q) : null, h("span", { class: "cnt", id: "cnt" }, "")),
         h("div", { class: "grid", id: "grid" }), h("div", { class: "more", id: "more" }))));
     const grid = view.querySelector("#grid"), more = view.querySelector("#more"), cnt = view.querySelector("#cnt");
