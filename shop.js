@@ -105,7 +105,7 @@
         p.category ? h("div", { class: "pcat" }, p.category) : null,
         h("button", { class: "pname", type: "button", onclick: () => detail(p) }, p.name),
         p.descr ? h("div", { class: "pdesc" }, p.descr) : null,
-        ok ? h("div", { class: "pstock" + (maxOf(p) < Infinity && maxOf(p) <= 5 ? " low" : "") }, maxOf(p) < Infinity ? ("المتوفر: " + num(maxOf(p)) + (p.unit ? " " + p.unit : "")) : "متوفر") : null,
+        ok ? h("div", { class: "pstock" }, maxOf(p) < Infinity ? ("المتوفر: " + num(maxOf(p)) + (p.unit ? " " + p.unit : "")) : "متوفر") : null,
         h("div", { class: "foot-row" },
           h("div", { class: "price" }, h("b", {}, money(p.price) + (p.unit ? " / " + p.unit : "")), off ? h("s", {}, num(p.old_price)) : null),
           actionOf(p, null, true))));
