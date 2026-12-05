@@ -233,9 +233,16 @@
   }
   function pickBranch(force) {
     let close;
-    const list = branches.map((b) => h("button", { class: "br-item", type: "button", disabled: !b.is_open, onclick: () => { close && close(); setBranch(b.id); } },
-      h("b", {}, b.name + (b.is_open ? "" : " (مغلق)")), b.address ? h("span", {}, b.address) : null));
-    close = modal("اختر الفرع الأقرب لك", h("div", {}, h("p", { class: "pcat" }, branches.some((b) => b.is_open) ? "المنتجات المتوفرة وأسعار التوصيل تختلف بحسب الفرع." : "كل الفروع مغلقة حالياً. عُد لاحقاً."), list), null, !!force);
+    const anyOpen = branches.some((b) => b.is_open);
+    const list = branches.map((b) => h("button", { class: "br-item" + (b.is_open ? "" : " off") + (b.id === branchId ? " cur" : ""), type: "button", disabled: !b.is_open, onclick: () => { close && close(); setBranch(b.id); } },
+      h("span", { class: "br-pin", "aria-hidden": "true" }, "📍"),
+      h("span", { class: "br-tx" }, h("b", {}, b.name), b.address ? h("small", {}, b.address) : null),
+      h("span", { class: "br-st" + (b.is_open ? " on" : "") }, b.is_open ? "مفتوح" : "مغلق"),
+      h("span", { class: "br-go", "aria-hidden": "true" }, "‹")));
+    const head = h("div", { class: "br-head" },
+      h("i", { class: "br-logo", "aria-hidden": "true" }, ((shop && shop.name) || "م").trim().charAt(0)),
+      h("div", {}, h("b", {}, "أهلاً بك في " + ((shop && shop.name) || "متجرنا")), h("small", {}, anyOpen ? "اختر الفرع الأقرب لك لتظهر المنتجات المتوفرة وأسعار التوصيل" : "كل الفروع مغلقة حالياً. عُد لاحقاً.")));
+    close = modal("اختر الفرع", h("div", { class: "brpick" }, head, h("div", { class: "br-list" }, list), h("p", { class: "br-note" }, "🚚 توصيل إلى باب بيتك · الدفع نقداً عند الاستلام")), null, !!force);
   }
 
   // ---------- الصفحات ----------
