@@ -55,7 +55,15 @@ a{color:var(--accent-text,var(--accent))}
 /* واجهة المتجر */
 .hero{position:relative;border-radius:18px;overflow:hidden;margin-bottom:22px;min-height:230px;display:flex;align-items:center;color:#fff;
   background:linear-gradient(120deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#000))}
-.hero .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero .bgp{display:contents}
+.hero .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--op,center)}
+/* ارتفاع الواجهة (الكمبيوتر): صغير/متوسط/كبير — بدون اختيار يبقى الارتفاع القديم */
+.hero{min-height:var(--hh,230px)}
+.hero[data-h=s]{--hh:240px}.hero[data-h=m]{--hh:300px}.hero[data-h=l]{--hh:380px}
+/* موضع الصورة داخل الإطار (يُقصّ الباقي) */
+.hero[data-pos=tl]{--op:left top}.hero[data-pos=t]{--op:center top}.hero[data-pos=tr]{--op:right top}
+.hero[data-pos=l]{--op:left center}.hero[data-pos=r]{--op:right center}
+.hero[data-pos=bl]{--op:left bottom}.hero[data-pos=b]{--op:center bottom}.hero[data-pos=br]{--op:right bottom}
 .hero.has-img::after{content:"";position:absolute;inset:0;background:linear-gradient(270deg,color-mix(in srgb,var(--accent) 88%,#000) 0%,color-mix(in srgb,var(--accent) 70%,transparent) 45%,rgba(0,0,0,.05) 100%)}
 .hero .in{position:relative;z-index:1;padding:30px 34px;max-width:620px}
 .hero h1{margin:0 0 8px;font-size:34px;line-height:1.25;font-weight:700}
@@ -186,7 +194,11 @@ body{padding-bottom:34px}
   .search{order:4;flex:1 1 100%;margin:0;height:38px}
   .tb>button.tbtn{order:5;flex:1 1 0;min-width:0;justify-content:center}
   .tb>.trackb{order:6;flex:1 1 0;justify-content:center;border-color:var(--accent);color:var(--accent-text,var(--accent))}
-  .hero{min-height:180px;border-radius:14px}
+  .hero{min-height:var(--hhm,180px);border-radius:14px}
+  .hero.has-img{--hhm:250px;align-items:flex-end}
+  .hero[data-h=s]{--hhm:220px}.hero[data-h=m]{--hhm:280px}.hero[data-h=l]{--hhm:340px}
+  /* الجوال: الصورة في الأعلى والنص أسفلها فوق تدرّج واضح (كالمتاجر العالمية) */
+  .hero.has-img::after{background:linear-gradient(0deg,color-mix(in srgb,var(--accent) 92%,#000) 0%,color-mix(in srgb,var(--accent) 72%,transparent) 48%,rgba(0,0,0,.04) 100%)}
   .hero .in{padding:20px 18px}
   .hero h1{font-size:23px}
   .hero p{font-size:14px}

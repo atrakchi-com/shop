@@ -143,7 +143,7 @@
 
   // ---------- تحميل البيانات ----------
   async function loadShop() {
-    const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency,hero_path,hero_title,hero_sub,accent").eq("slug", SLUG).maybeSingle();
+    const { data, error } = await sb.from("pro_shops").select("id,slug,name,is_open,phone,min_order,currency,hero_path,hero_path_m,hero_pos,hero_h,hero_title,hero_sub,accent").eq("slug", SLUG).maybeSingle();
     if (error || !data) return false;
     shop = data; document.title = shop.name;
     if (/^#[0-9a-fA-F]{6}$/.test(shop.accent || "")) { const r = document.documentElement.style; r.setProperty("--accent", shop.accent); r.setProperty("--accent-soft", "color-mix(in srgb," + shop.accent + " 12%, #fff)"); const n = parseInt(shop.accent.slice(1), 16), lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)); r.setProperty("--accent-ink", lum > 170 ? "#1D2320" : "#fff");
@@ -254,9 +254,11 @@
     if (shop && !shop.is_open) view.append(h("div", { class: "notice" }, "المتجر مغلق حالياً. يمكنك التصفح، ولا يمكن إرسال الطلبات الآن."));
     if (!filtered) {
       const b = branch();
-      const himg = imgUrl(shop.hero_path);
-      view.append(h("section", { class: "hero" + (himg ? " has-img" : "") },
-        himg ? h("img", { class: "bg", src: himg, alt: "", width: 1280, height: 400, fetchpriority: "high" }) : null,
+      const himg = imgUrl(shop.hero_path), mimg = imgUrl(shop.hero_path_m), pimg = himg || mimg;
+      view.append(h("section", { class: "hero" + (pimg ? " has-img" : ""), "data-h": /^[sml]$/.test(shop.hero_h || "") ? shop.hero_h : null, "data-pos": /^(tl|t|tr|l|c|r|bl|b|br)$/.test(shop.hero_pos || "") ? shop.hero_pos : null },
+        pimg ? h("picture", { class: "bgp" },
+          mimg ? h("source", { media: "(max-width: 640px)", srcset: mimg }) : null,
+          h("img", { class: "bg", src: pimg, alt: "", width: himg ? 1280 : 800, height: himg ? 400 : 800, fetchpriority: "high" })) : null,
         h("div", { class: "in" }, h("h1", {}, shop.hero_title || shop.name), h("p", {}, shop.hero_sub || "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام."),
           h("a", { class: "cta", href: "#/", onclick: (e) => { e.preventDefault(); const g = document.getElementById("grid"); g && g.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "تسوّق الآن"),
           h("div", { class: "facts" }, b ? h("span", { class: "chip" }, "الفرع: ", h("b", {}, b.name)) : null))));
