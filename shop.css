@@ -235,3 +235,24 @@ body{padding-bottom:34px}
 .br-item[disabled]{opacity:.55;cursor:not-allowed}.br-item[disabled] .br-go{display:none}
 .brpick .br-note{margin:10px 16px 16px;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:480px){.ov:has(.brpick){align-items:flex-end;padding:0}.modal:has(.brpick){border-radius:20px 20px 0 0;max-width:none}}
+
+/* 2026-12-26: الصورة بلا كتابة فوقها، والعنوان والأزرار تحتها؛ الشعار؛ كل الفروع */
+/* الصورة كاملة دائماً بلا قص؛ صغير/متوسط/كبير يحدد أقصى ارتفاع، وجانباها امتداد مموّه للصورة نفسها */
+.hero.has-img{display:block;position:relative;overflow:hidden;min-height:0;margin-bottom:0;background:var(--sheet2);--hh:380px}
+.hero.has-img[data-h=s]{--hh:260px}.hero.has-img[data-h=m]{--hh:360px}.hero.has-img[data-h=l]{--hh:500px}
+.hero.has-img::after{content:none}
+.hero.has-img .bgp{position:relative;z-index:1;display:block;inset:auto}
+.hero.has-img .bg{position:static;display:block;width:auto;height:auto;max-width:100%;max-height:var(--hh);margin:0 auto;object-fit:contain}
+.hero .blur{position:absolute;inset:-30px;width:calc(100% + 60px);height:calc(100% + 60px);object-fit:cover;filter:blur(22px) brightness(.75)}
+.hbar{display:flex;align-items:center;justify-content:space-between;gap:14px 24px;flex-wrap:wrap;margin:14px 0 22px}
+.hbar.solid{background:linear-gradient(120deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#000));color:#fff;border-radius:18px;padding:30px 34px}
+.hbar h1{margin:0;font-size:24px;line-height:1.35;font-weight:700;text-wrap:balance}.hbar p{margin:4px 0 0;color:var(--muted);font-size:15px}
+.hbar.solid p{color:inherit;opacity:.92}.hbar .ht{flex:1 1 320px;min-width:0}.hbar .hb{display:flex;gap:10px;flex-wrap:wrap}.hbar.solid .btn.acc{background:#fff;color:#1D2320;border-color:#fff}
+.brand{white-space:normal;max-width:38%}.brand span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3;font-size:18px}
+.brand i{width:44px;height:44px}
+.brand i.img,.br-logo.img{background:#fff;overflow:hidden;padding:0;border:1px solid var(--line)}
+.brand i.img img,.br-logo.img img{width:100%;height:100%;object-fit:contain;display:block}
+.pwhere{font-size:12.5px;color:var(--muted);line-height:1.4}
+.dlv{margin-top:14px}
+.br-pin{color:var(--accent)}
+@media(max-width:640px){.hero.has-img{min-height:0}.hero.has-img .bg{width:100%;max-height:none}.hbar h1{font-size:20px}.hbar .hb{width:100%}.hbar .hb .btn{flex:1 1 0;padding-inline:10px}.brand{flex:1 1 0;min-width:0;max-width:none}.brand span{font-size:15px}.brand i{width:40px;height:40px}}

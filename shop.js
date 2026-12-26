@@ -21,6 +21,9 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* */ } },
     del(k) { try { localStorage.removeItem(k); } catch (_) { /* */ } }
   };
+  const SV = (d) => '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + "</svg>";
+  const PIN_SVG = SV('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.800-7 11-7 11z"/><circle cx="12" cy="10" r="2.500"/>');
+  const ALL_SVG = SV('<path d="M4 9l1.500-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/>');
   const PHONE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25c1.1.37 2.3.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>';
   function h(tag, props, ...kids) {
     const e = document.createElement(tag);
@@ -37,7 +40,8 @@
   }
   let shop = null, branches = [], areas = [], cats = [], prods = [], total = 0, loading = false;
   const key = (n) => "proshop-" + n + "-" + SLUG;
-  let branchId = ls.get(key("branch"), null), areaId = ls.get(key("area"), null);
+  // branchId = null يعني «كل الفروع» (الافتراضي). pickId = الفرع الذي سيوصل الطلب حين يتصفح الزبون كل الفروع
+  let branchId = ls.get(key("br2"), null), pickId = null, areaId = ls.get(key("area"), null);
   let cart = ls.get(key("cart"), {});
   const cur = () => (shop && shop.currency) || "ج.م";
   const num = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -48,6 +52,12 @@
   const cartCount = () => Object.keys(cart).length;
   const sub = () => Object.values(cart).reduce((a, l) => a + Math.round(l.pr * l.q * 100) / 100, 0);
   const branch = () => branches.find((b) => b.id === branchId) || null;
+  const openBr = () => branches.filter((b) => b.is_open);
+  const allMode = () => !branchId && openBr().length > 1;
+  const inOrder = () => /^#\/(cart|checkout)/.test(location.hash);
+  const bid = () => branchId || (inOrder() ? pickId : null);
+  const oBranch = () => branches.find((b) => b.id === bid()) || null;
+  const ALL = "كل الفروع";
   function route() {
     const raw = location.hash.replace(/^#/, "") || "/";
     const [path, qs] = raw.split("?");
@@ -63,9 +73,13 @@
     const glyph = p.icon || (p.category || p.name || "؟").trim().charAt(0);
     return h("span", { class: "ph", "aria-hidden": "true" }, glyph);
   }
-  const avail = (p) => !!branchId && !!p.availability && p.availability[branchId] === true && maxOf(p) > 0;
-  // الكمية المتوفرة المنشورة لهذا الفرع؛ Infinity = بلا حد
-  const maxOf = (p) => { const v = p && p.stock && branchId ? p.stock[branchId] : null; return typeof v === "number" && v >= 0 ? v : Infinity; };
+  // الكمية المتوفرة المنشورة لفرع؛ Infinity = بلا حد
+  const maxIn = (p, b) => { const v = p && p.stock && b ? p.stock[b] : null; return typeof v === "number" && v >= 0 ? v : Infinity; };
+  const availIn = (p, b) => !!b && !!p && !!p.availability && p.availability[b] === true && maxIn(p, b) > 0;
+  const where = (p) => openBr().filter((b) => availIn(p, b.id));
+  // في «كل الفروع»: المادة متوفرة إن وُجدت في أي فرع مفتوح، والحد هو أكبر كمية في فرع واحد (الطلب يخرج من فرع واحد)
+  const avail = (p) => bid() ? availIn(p, bid()) : where(p).length > 0;
+  const maxOf = (p) => { if (bid()) return maxIn(p, bid()); const w = where(p); return w.length ? Math.max(...w.map((b) => maxIn(p, b.id))) : 0; };
   const stepOf = (p) => Number(p.qty_step) > 0 ? Number(p.qty_step) : 1;
   function addToCart(p, q) {
     const st = stepOf(p);
@@ -106,6 +120,7 @@
         h("button", { class: "pname", type: "button", onclick: () => detail(p) }, p.name),
         p.descr ? h("div", { class: "pdesc" }, p.descr) : null,
         ok ? h("div", { class: "pstock" }, maxOf(p) < Infinity ? ("المتوفر: " + num(maxOf(p)) + (p.unit ? " " + p.unit : "")) : "متوفر") : null,
+        ok && allMode() ? h("div", { class: "pwhere" }, "في: " + where(p).map((b) => b.name).join("، ")) : null,
         h("div", { class: "foot-row" },
           h("div", { class: "price" }, h("b", {}, money(p.price) + (p.unit ? " / " + p.unit : "")), off ? h("s", {}, num(p.old_price)) : null),
           actionOf(p, null, true))));
@@ -136,7 +151,7 @@
         p.category ? h("div", { class: "pcat" }, p.category) : null,
         h("div", { class: "price", style: "margin:8px 0" }, h("b", { style: "font-size:24px" }, money(p.price)), p.unit ? h("span", { class: "u" }, "/ " + p.unit) : null, off ? h("s", {}, num(p.old_price)) : null),
         p.descr ? h("p", {}, p.descr) : null,
-        h("p", { class: avail(p) ? "" : "err" }, avail(p) ? "متوفر في " + (branch() ? branch().name : "الفرع") + (maxOf(p) < Infinity ? " — الكمية المتوفرة: " + qfmt(maxOf(p)) + (p.unit ? " " + p.unit : "") : "") : "غير متوفر في الفرع المختار"),
+        h("p", { class: avail(p) ? "" : "err" }, avail(p) ? "متوفر في " + (oBranch() ? oBranch().name : where(p).map((b) => b.name).join("، ")) + (maxOf(p) < Infinity ? " — الكمية المتوفرة: " + qfmt(maxOf(p)) + (p.unit ? " " + p.unit : "") : "") : branchId ? "غير متوفر في الفرع المختار" : "غير متوفر حالياً"),
         actionOf(p, () => refresh(false), false, refresh), after)), () => render(true));
     refresh(false);
   }
@@ -155,24 +170,27 @@
       if (k < 1) r.setProperty("--accent-text", "#" + tc.toString(16).padStart(6, "0")); }
     const b = await sb.from("pro_shop_branches").select("id,name,address,is_open,sort_order").eq("shop_id", shop.id).order("sort_order").order("name");
     branches = b.data || [];
-    if (!branches.some((x) => x.id === branchId && x.is_open)) { branchId = null; ls.del(key("branch")); }
+    if (branchId && !branches.some((x) => x.id === branchId && x.is_open)) { branchId = null; ls.del(key("br2")); }
     const open = branches.filter((x) => x.is_open);
     if (!branchId && open.length === 1) setBranch(open[0].id, true);
     return true;
   }
   function setBranch(id, quiet) {
-    branchId = id; ls.set(key("branch"), id); areaId = null; ls.del(key("area")); areas = []; cats = [];
+    branchId = id; pickId = null; if (id) ls.set(key("br2"), id); else ls.del(key("br2")); areaId = null; ls.del(key("area")); areas = []; cats = [];
     if (!quiet) { drawHeader(); render(); }
   }
   async function loadAreas() {
-    if (!branchId) { areas = []; return; }
-    const r = await sb.from("pro_shop_areas").select("id,name,delivery_fee,free_over,is_open,sort_order").eq("branch_id", branchId).order("sort_order").order("name");
+    if (!bid()) { areas = []; return; }
+    const r = await sb.from("pro_shop_areas").select("id,name,delivery_fee,free_over,is_open,sort_order").eq("branch_id", bid()).order("sort_order").order("name");
     areas = (r.data || []).filter((a) => a.is_open);
     if (!areas.some((a) => a.id === areaId)) { areaId = areas.length === 1 ? areas[0].id : null; }
   }
   async function loadCats() {
-    const r = await sb.rpc("pro_shop_categories", { p_slug: SLUG, p_branch: branchId });
-    cats = (r.data || []).filter((c) => c.n > 0);
+    if (!allMode()) { const r = await sb.rpc("pro_shop_categories", { p_slug: SLUG, p_branch: branchId || (openBr()[0] || {}).id || null }); cats = (r.data || []).filter((c) => c.n > 0); return; }
+    // كل الفروع: نجمع تصنيفات الفروع المفتوحة، بلا عدد (المادة الواحدة قد تكون في أكثر من فرع)
+    const rs = await Promise.all(openBr().map((b) => sb.rpc("pro_shop_categories", { p_slug: SLUG, p_branch: b.id }))), seen = {};
+    rs.forEach((r) => (r.data || []).forEach((c) => { if (c.n > 0) seen[c.category || ""] = 1; }));
+    cats = Object.keys(seen).sort((a, b) => a.localeCompare(b, "ar")).map((c) => ({ category: c, n: 0 }));
   }
   function escLike(s) { return s.replace(/[\\%_]/g, (m) => "\\" + m); }
   let busy = 0;
@@ -180,6 +198,7 @@
     const base = reset ? [] : prods;
     let q = sb.from("pro_shop_products").select(COLS, { count: "exact" }).eq("shop_id", shop.id);
     if (branchId) q = q.eq("availability->>" + branchId, "true");
+    else if (openBr().length) q = q.or(openBr().map((b) => "availability->>" + b.id + ".eq.true").join(","));
     if (f.c === "_") q = q.is("category", null); else if (f.c) q = q.eq("category", f.c);
     if (f.q) q = q.ilike("name", "%" + escLike(f.q) + "%");
     if (f.feat) q = q.eq("featured", true);
@@ -197,18 +216,24 @@
   // ---------- الهيكل ----------
   const view = h("main", { class: "wrap", id: "main" });
   const countEl = h("span", { class: "n" }, "0");
-  const brEl = h("b", {}, "اختر الفرع");
+  const brEl = h("b", {}, ALL);
   const catsIn = h("div", { class: "cats-in" });
   const searchIn = h("input", { type: "text", id: "q", placeholder: "ابحث عن منتج…", "aria-label": "بحث", autocomplete: "off", maxlength: "80" });
   function drawCount() { countEl.textContent = String(cartCount()); }
   function drawHeader() {
-    brEl.textContent = branch() ? branch().name : "اختر الفرع";
+    brEl.textContent = branch() ? branch().name : ALL;
     catsIn.textContent = "";
     const r = route(), cur0 = r.q.get("c") || "";
     const all = h("a", { href: "#/", class: !cur0 && !r.q.get("f") ? "on" : "" }, "الكل");
     catsIn.append(all);
     if (shop) catsIn.append(h("a", { href: "#/?f=feat", class: r.q.get("f") ? "on" : "" }, "المميزة"));
     cats.slice(0, 40).forEach((c) => catsIn.append(h("a", { href: "#/?c=" + encodeURIComponent(c.category || "_"), class: (c.category || "_") === cur0 ? "on" : "" }, c.category || "بدون تصنيف")));
+  }
+  // الشعار يرفعه البرنامج إلى مسار ثابت؛ إن لم يوجد يبقى الحرف الأول من الاسم
+  function logo(cls) {
+    const box = h("i", { class: cls, "aria-hidden": "true" }, ((shop && shop.name) || "م").trim().charAt(0));
+    if (shop) { const im = new Image(); im.alt = ""; im.onload = () => { box.textContent = ""; box.classList.add("img"); box.append(im); }; im.src = imgUrl(shop.id + "/hero-logo"); }
+    return box;
   }
   function shell() {
     app.textContent = "";
@@ -217,10 +242,10 @@
       h("a", { href: "#main", class: "tbtn", style: "position:absolute;inset-inline-start:-999px" }, "تخطَّ إلى المحتوى"),
       h("div", { class: "ann" }, "اطلب الآن والدفع ", h("b", {}, "نقداً عند الاستلام"), shop && Number(shop.min_order) > 0 ? " — الحد الأدنى للطلب " + money(shop.min_order) : ""),
       h("header", { class: "top" }, h("div", { class: "top-in" },
-        h("a", { class: "brand", href: "#/" }, h("i", { "aria-hidden": "true" }, shop ? (shop.name || "؟").trim().charAt(0) : "؟"), h("span", {}, shop ? shop.name : "المتجر")),
+        h("a", { class: "brand", href: "#/" }, logo(""), h("span", {}, shop ? shop.name : "المتجر")),
         h("form", { class: "search", role: "search", onsubmit: (e) => { e.preventDefault(); const v = searchIn.value.trim(); go("#/" + (v ? "?q=" + encodeURIComponent(v) : "")); } }, searchIn, h("button", { type: "submit", "aria-label": "بحث" }, "بحث")),
         h("div", { class: "tb" },
-          h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "التوصيل:", brEl),
+          h("button", { class: "tbtn", type: "button", onclick: () => pickBranch(false) }, "الفرع:", brEl),
           h("a", { class: "tbtn trackb", href: "#/track" }, "تتبّع طلبك"),
           shop && shop.phone ? h("a", { class: "tbtn callb", href: "tel:" + shop.phone.replace(/[^\d+]/g, ""), "aria-label": "اتصل بنا: " + shop.phone, title: "اتصل بنا: " + shop.phone, html: PHONE_SVG }) : null,
           h("a", { class: "tbtn cartb", href: "#/cart", "aria-label": "السلة" }, "السلة", countEl)))),
@@ -231,18 +256,23 @@
         h("a", { class: "cp", href: "https://www.atrakchi.com/", target: "_blank", rel: "noopener" }, "© داود الاطرقجي للاستشارات الهندسية — ", h("b", {}, "Smart SalesPro Atrakchi"))));
     drawCount(); drawHeader();
   }
+  const pin = (svg) => { const e = h("span", { class: "br-pin" }); e.innerHTML = svg; return e; };
   function pickBranch(force) {
     let close;
     const anyOpen = branches.some((b) => b.is_open);
     const list = branches.map((b) => h("button", { class: "br-item" + (b.is_open ? "" : " off") + (b.id === branchId ? " cur" : ""), type: "button", disabled: !b.is_open, onclick: () => { close && close(); setBranch(b.id); } },
-      h("span", { class: "br-pin", "aria-hidden": "true" }, "📍"),
+      pin(PIN_SVG),
       h("span", { class: "br-tx" }, h("b", {}, b.name), b.address ? h("small", {}, b.address) : null),
       h("span", { class: "br-st" + (b.is_open ? " on" : "") }, b.is_open ? "مفتوح" : "مغلق"),
       h("span", { class: "br-go", "aria-hidden": "true" }, "‹")));
+    if (openBr().length > 1) list.unshift(h("button", { class: "br-item" + (!branchId ? " cur" : ""), type: "button", onclick: () => { close && close(); setBranch(null); } },
+      pin(ALL_SVG),
+      h("span", { class: "br-tx" }, h("b", {}, ALL), h("small", {}, "كل المواد المتوفرة في أي فرع")),
+      h("span", { class: "br-go", "aria-hidden": "true" }, "‹")));
     const head = h("div", { class: "br-head" },
-      h("i", { class: "br-logo", "aria-hidden": "true" }, ((shop && shop.name) || "م").trim().charAt(0)),
-      h("div", {}, h("b", {}, "أهلاً بك في " + ((shop && shop.name) || "متجرنا")), h("small", {}, anyOpen ? "اختر الفرع الأقرب لك لتظهر المنتجات المتوفرة وأسعار التوصيل" : "كل الفروع مغلقة حالياً. عُد لاحقاً.")));
-    close = modal("اختر الفرع", h("div", { class: "brpick" }, head, h("div", { class: "br-list" }, list), h("p", { class: "br-note" }, "🚚 توصيل إلى باب بيتك · الدفع نقداً عند الاستلام")), null, !!force);
+      logo("br-logo"),
+      h("div", {}, h("b", {}, "أهلاً بك في " + ((shop && shop.name) || "متجرنا")), h("small", {}, anyOpen ? "تصفّح كل الفروع، أو اختر الفرع الأقرب لك" : "كل الفروع مغلقة حالياً. عُد لاحقاً.")));
+    close = modal("اختر الفرع", h("div", { class: "brpick" }, head, h("div", { class: "br-list" }, list), h("p", { class: "br-note" }, "توصيل إلى باب بيتك · الدفع نقداً عند الاستلام")), null, !!force);
   }
 
   // ---------- الصفحات ----------
@@ -255,19 +285,23 @@
     if (!filtered) {
       const b = branch();
       const himg = imgUrl(shop.hero_path), mimg = imgUrl(shop.hero_path_m), pimg = himg || mimg;
-      view.append(h("section", { class: "hero" + (pimg ? " has-img" : ""), "data-h": /^[sml]$/.test(shop.hero_h || "") ? shop.hero_h : null, "data-pos": /^(tl|t|tr|l|c|r|bl|b|br)$/.test(shop.hero_pos || "") ? shop.hero_pos : null },
-        pimg ? h("picture", { class: "bgp" },
+      const hh = /^[sml]$/.test(shop.hero_h || "") ? shop.hero_h : null;
+      if (pimg) view.append(h("section", { class: "hero has-img", "data-h": hh },
+        h("img", { class: "blur", src: pimg, alt: "", "aria-hidden": "true" }),
+        h("picture", { class: "bgp" },
           mimg ? h("source", { media: "(max-width: 640px)", srcset: mimg }) : null,
-          h("img", { class: "bg", src: pimg, alt: "", width: himg ? 1280 : 800, height: himg ? 400 : 800, fetchpriority: "high" })) : null,
-        h("div", { class: "in" }, h("h1", {}, shop.hero_title || shop.name), h("p", {}, shop.hero_sub || "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام."),
-          h("a", { class: "cta", href: "#/", onclick: (e) => { e.preventDefault(); const g = document.getElementById("grid"); g && g.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "تسوّق الآن"),
-          h("div", { class: "facts" }, b ? h("span", { class: "chip" }, "الفرع: ", h("b", {}, b.name)) : null))));
+          h("img", { class: "bg", src: pimg, alt: shop.name, fetchpriority: "high" }))));
+      view.append(h("section", { class: "hbar" + (pimg ? "" : " solid") },
+        h("div", { class: "ht" }, h("h1", {}, shop.hero_title || shop.name), h("p", {}, shop.hero_sub || "توصيل إلى باب بيتك، والدفع نقداً عند الاستلام.")),
+        h("div", { class: "hb" },
+          h("button", { class: "btn acc", type: "button", onclick: () => { const g = document.getElementById("grid"); g && g.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "تسوّق الآن"),
+          branches.length > 1 ? h("button", { class: "btn ghost", type: "button", onclick: () => pickBranch(false) }, "الفرع: ", h("b", {}, b ? b.name : ALL)) : null)));
     }
     view.append(h("div", { class: "layout" },
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, f.q ? "نتائج البحث" : f.feat ? "المنتجات المميزة" : "جميع المنتجات")),
         h("nav", { class: "chips", "aria-label": "التصنيفات" },
           h("a", { href: mk({ c: "", f: "" }), class: !f.c && !f.feat ? "on" : "" }, "الكل"),
-          cats.slice(0, 40).map((c) => h("a", { href: mk({ c: c.category || "_", f: "" }), class: (c.category || "_") === f.c ? "on" : "" }, (c.category || "بدون تصنيف") + " (" + c.n + ")"))),
+          cats.slice(0, 40).map((c) => h("a", { href: mk({ c: c.category || "_", f: "" }), class: (c.category || "_") === f.c ? "on" : "" }, (c.category || "بدون تصنيف") + (c.n ? " (" + c.n + ")" : "")))),
         h("div", { class: "tools" },
         h("label", {}, "الترتيب", h("select", { onchange: (e) => go(mk({ s: e.target.value })) },
           [["", "المميزة أولاً"], ["pa", "السعر: الأقل أولاً"], ["pd", "السعر: الأعلى أولاً"], ["n", "الاسم"]].map(([v, t]) => h("option", { value: v, selected: v === f.s }, t)))),
@@ -278,7 +312,7 @@
       grid.textContent = ""; prods.forEach((p) => grid.append(card(p)));
       cnt.textContent = total + " منتج";
       more.textContent = "";
-      if (!prods.length) grid.replaceWith(h("div", { class: "empty", id: "grid" }, f.q ? "لا نتائج لـ «" + f.q + "»." : "لا توجد منتجات في هذا الفرع حالياً."));
+      if (!prods.length) grid.replaceWith(h("div", { class: "empty", id: "grid" }, f.q ? "لا نتائج لـ «" + f.q + "»." : branchId ? "لا توجد منتجات في هذا الفرع حالياً." : "لا توجد منتجات متوفرة حالياً."));
       if (prods.length < total) more.append(h("button", { class: "btn ghost", type: "button", onclick: async (e) => { e.target.disabled = true; try { if (await loadProducts(f, false, busy)) paint(); } catch (_) { e.target.disabled = false; toast("تعذّر التحميل"); } } }, "عرض المزيد"));
     };
     try { if (await loadProducts(f, true, my)) paint(); } catch (_) { grid.replaceWith(h("div", { class: "empty" }, "تعذّر تحميل المنتجات. تحقق من الاتصال وأعد المحاولة.")); }
@@ -292,13 +326,28 @@
     saveCart(); return map;
   }
   function lineThumb(l) { const u = imgUrl(l.img); return h("div", { class: "th" }, u ? h("img", { src: u, alt: "" }) : h("span", {}, l.ic || (l.cat || l.n || "؟").trim().charAt(0))); }
+  let delivers = null; // معرّفات الفروع التي لها منطقة توصيل مفتوحة
+  async function loadDelivers() {
+    if (delivers) return;
+    const r = await sb.from("pro_shop_areas").select("branch_id,is_open").eq("shop_id", shop.id);
+    if (!r.error) delivers = new Set((r.data || []).filter((a) => a.is_open).map((a) => a.branch_id));
+  }
+  function branchChoice(map) {
+    const ids = Object.keys(cart), has = (b) => ids.filter((i) => map[i] && availIn(map[i], b.id) && cart[i].q <= maxIn(map[i], b.id) + 1e-9).length;
+    const L = openBr().map((b) => ({ b, n: has(b), d: !delivers || delivers.has(b.id) }));
+    if (!pickId || !L.some((x) => x.b.id === pickId)) { const f = L.filter((x) => x.d && x.n === ids.length); pickId = f.length === 1 ? f[0].b.id : null; }
+    return h("section", { class: "panel dlv" }, h("h2", {}, "من أي فرع يصلك الطلب؟"), h("div", { class: "br-list" }, L.map((x) => h("button", { class: "br-item" + (x.b.id === pickId ? " cur" : "") + (x.d ? "" : " off"), type: "button", disabled: !x.d, "aria-pressed": String(x.b.id === pickId), onclick: () => { pickId = x.b.id; areaId = null; render(); } },
+      h("span", { class: "br-tx" }, h("b", {}, x.b.name), x.b.address ? h("small", {}, x.b.address) : null),
+      h("span", { class: "br-st" + (x.d && x.n === ids.length ? " on" : "") }, !x.d ? "لا يوجد توصيل" : x.n === ids.length ? "كل المواد متوفرة" : x.n ? "متوفر " + x.n + " من " + ids.length : "غير متوفرة")))));
+  }
   async function cartView(my) {
     view.textContent = ""; view.append(h("p", { class: "boot" }, "جارٍ تحديث السلة…"));
-    let map = {}; try { map = await syncCart(); } catch (_) { /* نعرض ما في الذاكرة */ }
+    let map = {}; try { map = await syncCart(); if (allMode()) await loadDelivers(); } catch (_) { /* نعرض ما في الذاكرة */ }
     if (my !== undefined && my !== busy) return;
     view.textContent = "";
     const ids = Object.keys(cart);
     if (!ids.length) { view.append(h("div", { class: "empty" }, h("p", {}, "سلتك فارغة."), h("a", { class: "btn acc", href: "#/" }, "ابدأ التسوّق"))); return; }
+    const choice = allMode() ? branchChoice(map) : null;
     const bad = (id) => !map[id] || !avail(map[id]);
     const over = (id) => !!map[id] && cart[id] && cart[id].q > maxOf(map[id]) + 1e-9;
     const anyBad = ids.some((i) => bad(i) || over(i));
@@ -309,21 +358,21 @@
       Object.keys(cart).forEach((id) => {
         const l = cart[id], p = map[id];
         lines.append(h("div", { class: "line" + (bad(id) ? " bad" : "") }, lineThumb(l),
-          h("div", {}, h("div", { class: "nm" }, l.n), h("div", { class: "sub" }, money(l.pr) + (l.u ? " / " + l.u : "")), bad(id) ? h("div", { class: "err" }, "غير متوفر في هذا الفرع — احذفه للمتابعة") : over(id) ? h("div", { class: "err" }, "المتوفر " + qfmt(maxOf(map[id])) + (l.u ? " " + l.u : "") + " فقط — أنقص الكمية للمتابعة") : null,
+          h("div", {}, h("div", { class: "nm" }, l.n), h("div", { class: "sub" }, money(l.pr) + (l.u ? " / " + l.u : "")), bad(id) ? h("div", { class: "err" }, bid() ? "غير متوفر في هذا الفرع. احذفه أو اختر فرعاً آخر" : "غير متوفر حالياً. احذفه للمتابعة") : over(id) ? h("div", { class: "err" }, "المتوفر " + qfmt(maxOf(map[id])) + (l.u ? " " + l.u : "") + " فقط — أنقص الكمية للمتابعة") : null,
             h("button", { class: "rm", type: "button", onclick: () => { delete cart[id]; saveCart(); render(); } }, "حذف")),
           h("div", { class: "rt" }, p && !bad(id) ? stepper(p, () => render()) : null, h("div", { style: "font-weight:700;margin-top:6px" }, money(Math.round(l.pr * l.q * 100) / 100)))));
       });
     };
     draw();
     view.append(h("div", { class: "two" },
-      h("section", { class: "panel" }, h("h2", {}, "سلة التسوّق"), lines),
+      h("div", {}, h("section", { class: "panel" }, h("h2", {}, "سلة التسوّق"), lines), choice),
       h("aside", { class: "panel" }, h("h2", {}, "ملخص الطلب"),
         h("div", { class: "sum" }, h("div", {}, h("span", {}, "المجموع"), h("b", {}, money(s))), h("div", {}, h("span", {}, "التوصيل"), h("span", {}, "يُحسب في الخطوة التالية"))),
         h("div", { class: "cod" }, "الدفع نقداً عند الاستلام"),
         min > s ? h("p", { class: "err" }, "الحد الأدنى للطلب " + money(min) + ". أضف " + money(min - s) + " لإتمام الطلب.") : null,
-        !branchId ? h("p", { class: "err" }, "اختر الفرع أولاً.") : null,
+        !bid() ? h("p", { class: "err" }, "اختر الفرع الذي يصلك منه الطلب.") : null,
         shop.is_open ? null : h("p", { class: "err" }, "المتجر مغلق حالياً."),
-        h("button", { class: "btn acc full", type: "button", disabled: anyBad || min > s || !branchId || !shop.is_open, onclick: () => go("#/checkout") }, "إكمال الطلب"),
+        h("button", { class: "btn acc full", type: "button", disabled: anyBad || min > s || !bid() || !shop.is_open, onclick: () => go("#/checkout") }, "إكمال الطلب"),
         h("a", { class: "btn ghost full", style: "margin-top:8px", href: "#/" }, "إكمال التسوّق"))));
   }
 
@@ -331,7 +380,7 @@
   let tsToken = "", tsWidget = null;
   async function checkoutView(my) {
     if (!cartCount()) { go("#/cart"); return; }
-    if (!branchId) { pickBranch(true); return; }
+    if (!bid()) { go("#/cart"); return; }
     view.textContent = ""; view.append(h("p", { class: "boot" }, "جارٍ التحميل…"));
     await loadAreas();
     if (my !== undefined && my !== busy) return;
@@ -358,7 +407,7 @@
     const fld = (lab, ctl, hint) => h("div", { class: "fld" }, h("label", { for: ctl.id }, lab), ctl, hint ? h("small", {}, hint) : null);
     const form = h("form", { id: "ckf", novalidate: true, onsubmit: submit },
       h("section", { class: "panel" }, h("h2", {}, "بيانات التوصيل"),
-        h("p", { class: "pcat" }, "التوصيل من: " + (branch() ? branch().name : "")),
+        h("p", { class: "pcat" }, "التوصيل من: " + (oBranch() ? oBranch().name : "")),
         fld("المنطقة", el.area), fld("الاسم (اختياري)", el.name), fld("رقم الهاتف", el.phone, "للتواصل معك عند وصول الطلب"), fld("العنوان بالتفصيل", el.addr), fld("ملاحظات (اختياري)", el.note),
         h("div", { class: "fld" }, h("label", { style: "font-weight:400;display:flex;gap:8px;align-items:flex-start" }, el.ok, h("span", {}, "أوافق على استخدام بياناتي لتوصيل هذا الطلب فقط، وأقرّ بقراءة ", h("a", { href: "#/privacy", target: "_blank" }, "سياسة الخصوصية"), "."))),
         h("div", { id: "ts", class: "ts-slot", style: "display:none" }), el.err));
@@ -386,13 +435,13 @@
       }
       try {
         const res = await fetch(C.ORDER_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY },
-          body: JSON.stringify({ action: "order", slug: SLUG, branch: branchId, area: el.area.value, name: el.name.value.trim(), phone, address: el.addr.value.trim(), note: el.note.value.trim(), ts: tsToken,
+          body: JSON.stringify({ action: "order", slug: SLUG, branch: bid(), area: el.area.value, name: el.name.value.trim(), phone, address: el.addr.value.trim(), note: el.note.value.trim(), ts: tsToken,
             items: Object.keys(cart).map((id) => ({ p: id, q: cart[id].q })) }) });
         const j = await res.json().catch(() => ({ ok: false, err: "SERVER" }));
         if (!j.ok) { resetTs(); return fail((j.err === "MIN_ORDER" && j.min ? "الحد الأدنى للطلب " + money(j.min) : ERR[j.err]) || ERR.SERVER); }
         ls.set(key("cust"), { name: el.name.value.trim(), phone, address: el.addr.value.trim() });
         ls.set(key("last"), { no: j.order_no, phone, total: j.total, fee: j.fee, at: Date.now() });
-        cart = {}; saveCart(); go("#/done/" + j.order_no);
+        cart = {}; pickId = null; saveCart(); go("#/done/" + j.order_no);
       } catch (_) { resetTs(); fail("تعذّر الاتصال. تحقق من الإنترنت وأعد المحاولة."); }
     }
     function fail(m) { el.err.textContent = m; el.btn.disabled = false; el.btn.textContent = "تأكيد الطلب — الدفع عند الاستلام"; el.err.scrollIntoView({ block: "center" }); }
@@ -474,7 +523,7 @@
     window.scrollTo(0, 0);
     const needs = ["privacy", "track", "done"].indexOf(p0) < 0;
     if (needs && !branches.length) { view.textContent = ""; view.append(h("div", { class: "empty" }, "المتجر قيد الإعداد. عُد لاحقاً.")); return; }
-    if (needs && !branchId) { view.textContent = ""; if (!document.querySelector(".ov")) pickBranch(true); return; }
+    if (needs && !openBr().length) { view.textContent = ""; view.append(h("div", { class: "empty" }, "كل الفروع مغلقة حالياً. عُد لاحقاً.")); return; }
     if (p0 === "cart") await cartView(my);
     else if (p0 === "checkout") await checkoutView(my);
     else if (p0 === "done") doneView(r.parts[1] || "");
