@@ -235,6 +235,15 @@
     if (shop) { const im = new Image(); im.alt = ""; im.onload = () => { box.textContent = ""; box.classList.add("img"); box.append(im); }; im.src = imgUrl(shop.id + "/hero-logo"); }
     return box;
   }
+  // اسم المحل على سطر واحد دائماً: يصغر النص حتى يتسع له المكان
+  function fitName() {
+    const e = document.querySelector(".brand span"); if (!e) return;
+    let f = innerWidth <= 640 ? 17 : 18; e.style.fontSize = f + "px";
+    while (e.scrollWidth > e.clientWidth && f > 10) { f -= 0.5; e.style.fontSize = f + "px"; }
+    if (f < 17) e.style.fontSize = f - 0.3 + "px"; // هامش لتقريب العرض، فلا تظهر نقاط الحذف
+  }
+  addEventListener("resize", fitName);
+  document.fonts && document.fonts.ready.then(fitName);
   function shell() {
     app.textContent = "";
     searchIn.value = route().q.get("q") || "";
@@ -540,7 +549,7 @@
     if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(SLUG)) return fatal("رابط المتجر غير مكتمل");
     let ok = false; try { ok = await loadShop(); } catch (_) { return fatal("تعذّر الاتصال بالمتجر"); }
     if (!ok) return fatal("المتجر غير موجود أو غير مفعّل");
-    shell();
+    shell(); fitName();
     window.addEventListener("hashchange", () => render());
     await render();
   }
